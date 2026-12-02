@@ -1144,6 +1144,9 @@ class CaseEngine:
                 return e.payload["loan_file_markdown"]
         raise KeyError("no loan file yet")
 
+    def case_ids(self) -> list[str]:
+        return list(self._db.list_case_ids())
+
     def list_cases(self) -> list[dict]:
         out = []
         for cid in self._db.list_case_ids():

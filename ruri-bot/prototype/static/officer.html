@@ -189,6 +189,18 @@ window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 
       </section>
     </div>
 
+    <section class="sheet" aria-labelledby="hChasers">
+      <div class="row top between">
+        <h2 id="hChasers" style="margin:0">Silent borrowers</h2>
+        <div class="row top"><label for="chaserDays" style="margin:0">No borrower event for</label>
+          <input id="chaserDays" type="number" min="0" max="365" placeholder="3" style="width:5em"> <span>days</span>
+          <button id="chaserRefresh" class="alt small" type="button">Refresh</button></div>
+      </div>
+      <div class="tablewrap capped"><table><thead><tr><th>Case</th><th>Applicant</th><th>Days silent</th><th>Last borrower event</th><th>Open items (clause)</th></tr></thead>
+        <tbody id="chasers"><tr><td colspan="5" class="note">Loading...</td></tr></tbody></table></div>
+      <p class="note">Open Cases with no final decision, at least one open item, and nothing from the borrower (documents, a reply or an application) for that many days. Facts from the Case timeline, in Case ID order; no ranking. Nothing is sent to the borrower from here: follow up yourself. Click a row to review that case.</p>
+    </section>
+
     <div id="lf" hidden>
       <div class="filehead">
         <div class="row top between">
@@ -365,7 +377,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
   ['officer', 'audit', 'metrics', 'v1'].forEach(v => $('view-' + v).hidden = v !== activeView);
   $('picker').hidden = activeView === 'v1' || activeView === 'metrics';
-  if (activeView === 'officer') { if (!$('queue').dataset.loaded) loadQueue(); loadSessions(); logOfficerView(); }
+  if (activeView === 'officer') { if (!$('queue').dataset.loaded) loadQueue(); loadSessions(); loadChasers(); logOfficerView(); }
   if (activeView === 'audit') loadAudit();
   if (activeView === 'metrics') loadMetrics();
 });
@@ -387,7 +399,7 @@ getJSON('/v2/cases').then(j => {
   });
   deepLink();
 }).catch(e => $('v2err').textContent = 'Could not load cases: ' + e.message);
-loadQueue(); loadSessions();
+loadQueue(); loadSessions(); loadChasers();
 
 // Deep links for demos: ?open=<engine case id> reviews an existing case (the Borrower view links back here);
 // ?case=C12&lang=ceb&view=audit|metrics|v1&visit=1 opens a new case (and runs its sample return visit).
@@ -458,6 +470,29 @@ async function loadSessions() {
     });
   } catch (e) { tb.replaceChildren(); const tr = el('tr'); cell(tr, 'Could not load cases: ' + e.message).colSpan = 7; tb.appendChild(tr); }
 }
+
+async function loadChasers() {
+  const tb = $('chasers');
+  try {
+    const d = $('chaserDays').value.trim();
+    const j = await getJSON('/v2/chasers' + (d ? '?days=' + encodeURIComponent(d) : '')); tb.replaceChildren();
+    if (!d) $('chaserDays').value = j.days;
+    if (!j.cases.length) { const tr = el('tr'); cell(tr, 'No open case has been silent for ' + j.days + ' days or more.', 'note').colSpan = 5; tb.appendChild(tr); return; }
+    j.cases.forEach(c => {
+      const tr = el('tr', null, 'pick'); tr.tabIndex = 0;
+      cell(tr, c.case_id); cell(tr, c.applicant); cell(tr, String(c.days_silent));
+      const ev = c.last_borrower_event;
+      cell(tr, ev.kind.replace(/_/g, ' ') + ', ' + new Date(ev.at).toLocaleString() + ' (event #' + ev.seq + ')');
+      cell(tr, c.open_items.map(i => i.item.replace(/_/g, ' ') + ' (' + (i.clauses.join(', ') || 'no clause') + ')' +
+        (i.requested_by === 'officer' ? ' · officer request' : '')).join('; '));
+      const open = () => loadEngineCase(c.case_id);
+      tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(); };
+      tb.appendChild(tr);
+    });
+  } catch (e) { tb.replaceChildren(); const tr = el('tr'); cell(tr, 'Could not load the chaser list: ' + e.message).colSpan = 5; tb.appendChild(tr); }
+}
+$('chaserRefresh').onclick = loadChasers;
+$('chaserDays').onkeydown = e => { if (e.key === 'Enter') loadChasers(); };
 
 async function loadAudit() {
   if (!current) return;

@@ -36,7 +36,7 @@ OPEN_STATIC = {"/static/ruri.css", "/static/ruri.js", "/static/borrower.html",
                    "poppins-600-latin", "poppins-600-latin-ext", "poppins-700-latin", "poppins-700-latin-ext",
                    "hanken-grotesk-latin", "hanken-grotesk-latin-ext"))}
 OFFICER_PAGES = {"/", "/static/officer.html"}
-# Officer-only API: the queue, all-Case metrics and policy routes, and per-Case officer actions.
+# Officer-only API: the queue, the chaser list, all-Case metrics and policy routes, and per-Case officer actions.
 # A Case's own read and the borrower's create, upload and reply routes stay open.
 OFFICER_CASE_RE = re.compile(r"/v2/engine/cases/[^/]+/(officer-view|officer-decision|metrics|events|policy-search)")
 
@@ -45,7 +45,7 @@ _LOCAL_SECRET = secrets.token_urlsafe(32)  # used only off Vercel, when SESSION_
 
 
 def needs_officer(method: str, path: str) -> bool:
-    if path in OFFICER_PAGES or path == "/v2/queue" or path.startswith(("/v2/metrics", "/v2/policy/")):
+    if path in OFFICER_PAGES or path in ("/v2/queue", "/v2/chasers") or path.startswith(("/v2/metrics", "/v2/policy/")):
         return True
     if method == "GET" and path == "/v2/engine/cases":
         return True

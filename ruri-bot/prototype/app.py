@@ -30,7 +30,7 @@ import yaml
 import caps
 import gate
 import model_usage
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -944,6 +944,19 @@ def engine_policy_search(case_id: str, body: OfficerSearchRequest):
     eng, _ = _engine()
     res = _engine_call(eng.record_officer_search, case_id, body.officer, body.q, k=max(1, min(body.k, 20)))
     return res.model_dump(mode="json")
+
+
+@app.get("/v2/chasers")
+def chaser_list(days: Optional[int] = Query(None, ge=0, le=365)):
+    """Officer-only: open Cases whose borrower has sent nothing for `days` whole days (default
+    CHASER_SILENT_DAYS or 3), with each open item and its clauses. Facts only, in Case ID order;
+    it sends nothing to any borrower and writes nothing (chasers.py)."""
+    import chasers
+    eng, _ = _engine()
+    try:
+        return chasers.silent_cases(eng, days=days).model_dump(mode="json")
+    except ValueError as e:  # a bad CHASER_SILENT_DAYS on the server
+        raise HTTPException(500, str(e))
 
 
 @app.get("/v2/metrics")
