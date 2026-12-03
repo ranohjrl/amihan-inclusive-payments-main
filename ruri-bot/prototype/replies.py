@@ -281,6 +281,8 @@ def interpret(reply_id: str, text: str, outstanding: list[Outstanding], on_file:
             reasons.append(f"question{' about ' + l.item if l.item else ''}")
         elif l.intent == "other":
             reasons.append(f"intent not recognised{' for ' + l.item if l.item else ''}")
+        elif l.item is None and _all_on_file(l, out, on_file):
+            continue  # "I'll bring everything" on a complete file: answered from the file
         elif l.item is None:
             reasons.append(f"{l.intent.replace('_', ' ')} without a named item")
         elif l.item_state == "not_in_file":
@@ -291,31 +293,41 @@ def interpret(reply_id: str, text: str, outstanding: list[Outstanding], on_file:
                         needs_officer=bool(reasons), officer_reasons=tuple(dict.fromkeys(reasons)))
 
 
+def _all_on_file(link: ReplyLink, outstanding, on_file: dict[str, str]) -> bool:
+    """Bringing or sending "everything" when the file has nothing outstanding (code checks this,
+    from the file): the answer says so, citing what is on file."""
+    return link.item is None and link.intent in ("will_bring", "already_sent") and not outstanding and bool(on_file)
+
+
 # ---------- the bank's answer ----------
 
 R = {
-    "en": {"will_bring": "Noted, thank you. Please bring {item}{reason}.",
+    "en": {"all_on_file": "We already have all your papers. You do not need to bring anything more.",
+           "will_bring": "Noted, thank you. Please bring {item}{reason}.",
            "not_received": "We do not have a usable copy of {item} yet{reason}. Please bring it on your visit.",
            "on_file": "We already have {item}. Nothing more is needed for it.",
            "alternatives": "Any one of these is accepted: {item}.",
            "no_alternative": "We need {item}. A loan officer will contact you about this.",
            "officer": "A loan officer will read your message and reply to you.",
            "still": "Still needed for your ONE visit:"},
-    "tl": {"will_bring": "Salamat po, naitala namin. Pakidala po ang {item}{reason}.",
+    "tl": {"all_on_file": "Kumpleto na po sa amin ang inyong mga papeles. Wala na po kayong kailangang dalhin.",
+           "will_bring": "Salamat po, naitala namin. Pakidala po ang {item}{reason}.",
            "not_received": "Wala pa po kaming magagamit na kopya ng {item}{reason}. Pakidala po ito sa inyong pagbisita.",
            "on_file": "Mayroon na po kaming {item}. Wala na pong kailangan para dito.",
            "alternatives": "Puwede po ang alinman sa mga ito: {item}.",
            "no_alternative": "Kailangan po namin ang {item}. Kokontakin po kayo ng isang loan officer tungkol dito.",
            "officer": "Babasahin po ng isang loan officer ang inyong mensahe at sasagutin kayo.",
            "still": "Kailangan pa po para sa IISANG pagbisita:"},
-    "ceb": {"will_bring": "Salamat, among natala. Palihug dad-a ang {item}{reason}.",
+    "ceb": {"all_on_file": "Kompleto na namo ang imong mga papeles. Wala nay kinahanglan nimong dad-on.",
+           "will_bring": "Salamat, among natala. Palihug dad-a ang {item}{reason}.",
             "not_received": "Wala pa mi'y magamit nga kopya sa {item}{reason}. Palihug dad-a kini sa imong pagbisita.",
             "on_file": "Naa na mi'y {item}. Wala nay kinahanglan para niini.",
             "alternatives": "Madawat ang bisan usa niini: {item}.",
             "no_alternative": "Kinahanglan namo ang {item}. Kontakon ka sa usa ka loan officer bahin niini.",
             "officer": "Basahon sa usa ka loan officer ang imong mensahe ug tubagon ka.",
             "still": "Kinahanglan pa para sa USA RA KA BISITA:"},
-    "taglish": {"will_bring": "Noted po, thank you! Pakidala po ang {item}{reason}.",
+    "taglish": {"all_on_file": "Complete na po sa amin ang papers ninyo. Wala na po kayong kailangang dalhin.",
+           "will_bring": "Noted po, thank you! Pakidala po ang {item}{reason}.",
                 "not_received": "Wala pa po kaming usable copy ng {item}{reason}. Pakidala po sa visit ninyo.",
                 "on_file": "Meron na po kami ng {item}. Okay na po ito.",
                 "alternatives": "Pwede po kahit alin dito: {item}.",
@@ -365,6 +377,8 @@ def answer(reading: ReplyReading, case_id: str, applicant: str, language: str, o
             else:
                 lines.append(line(t["no_alternative"].format(item=label), out[key].clauses))
             mentioned.append(key)
+        if not final and any(_all_on_file(l, out, on_file) for l in reading.links):
+            lines.append(line(t["all_on_file"], list(dict.fromkeys(on_file.values()))))
     if reading.needs_officer:
         lines.append(line(t["officer"], [reading.reply_id]))
     rest = [o for o in outstanding if o.key not in mentioned] if not closed else []

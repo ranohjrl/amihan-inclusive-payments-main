@@ -41,9 +41,10 @@ def fail(m):
 
 
 # ---------- reading: (case, text) -> expected links and officer routing ----------
-# C10 is missing income_evidence and application_form; C12 has a barangay clearance for another name.
-c10, c12 = eng.open_case("C10"), eng.open_case("C12")
-ctx = {c: eng.outstanding(st) for c, st in (("C10", c10), ("C12", c12))}
+# C10 is missing income_evidence and application_form; C12 has a barangay clearance for another name;
+# C01's file is complete, so nothing is outstanding.
+c10, c12, c01 = eng.open_case("C10"), eng.open_case("C12"), eng.open_case("C01")
+ctx = {c: eng.outstanding(st) for c, st in (("C10", c10), ("C12", c12), ("C01", c01))}
 W, A, D, Q, O = "will_bring", "already_sent", "does_not_have", "question", "other"
 CASES = [
     ("C10", "Dadalhin ko po bukas ang application form.", {("application_form", W)}, False),
@@ -69,8 +70,13 @@ CASES = [
     ("C12", "Dadalhin ko po bukas ang bagong clearance.", {("barangay_clearance", W)}, False),
     ("C12", "Wala po akong clearance.", {("barangay_clearance", D)}, True),           # single document type
     ("C12", "Awan ti RSBSA ko.", {("farmer_registration", D)}, False),               # Ilocano, item on file
+    # eval case 31: a complete file. "I'll bring everything" is answered from the file, not sent to an officer
+    ("C01", "Dadalhin ko po bukas lahat.", {(None, W)}, False),
+    ("C01", "I already sent everything.", {(None, A)}, False),
+    ("C01", "Kailan po ako babalik?", {(None, Q)}, True),                            # a question still goes to an officer
 ]
 read_ok = 0
+ALL_ON_FILE = {lang: t["all_on_file"] for lang, t in replies.R.items()} if all("all_on_file" in t for t in replies.R.values()) else {}
 for cid, text, want, want_officer in CASES:
     out, on_file = ctx[cid]
     r = replies.interpret("R1", text, out, on_file)
@@ -85,6 +91,10 @@ for cid, text, want, want_officer in CASES:
         continue
     if want_officer != ("[R1]" in a.text):
         fail(f"answer {text!r}: officer line present={'[R1]' in a.text}")
+        continue
+    if cid == "C01" and not want_officer and (not ALL_ON_FILE or ALL_ON_FILE["tl"] not in a.text
+                                              or set(a.citations) != set(on_file.values())):
+        fail(f"answer {text!r}: a complete file should say nothing more is needed, citing the file: {a.text!r}")
         continue
     read_ok += 1
 
