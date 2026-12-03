@@ -144,6 +144,49 @@ BORROWER_REPLY_KEYS = {"reply_id", "text", "channel"}
 REPLY_INPUTS = ("text", "voice")  # typed, or spoken and checked by the borrower before sending (ADR 0006)
 REPLY_TRANSLATED_KEYS = {"reply_id", "target", "text", "requested_by", "translator"}
 APPLICATION_KEYS = {"text", "channel", "language"}  # the borrower's own application message, as written
+# What the chat asks the borrower one question at a time before the Case opens, confirmed by the
+# borrower on a summary (Hard rule 3). Code checks the shape; the mobile number is kept masked (Hard rule 9).
+DETAIL_KEYS = ("full_name", "mobile", "crop", "loan_amount", "place")
+DETAIL_TEXT_MAX = 100
+LOAN_AMOUNT_MAX = 10_000_000  # pesos
+_MOBILE_RE = re.compile(r"(?:\+?63|0)(9\d{9})")
+
+
+def clean_details(details: dict) -> dict:
+    """The borrower's answers, checked and normalised by code. Raises ValueError on a bad answer."""
+    if not isinstance(details, dict) or set(details) != set(DETAIL_KEYS):
+        raise ValueError(f"application details must be exactly {list(DETAIL_KEYS)}")
+    out = {}
+    for k in ("full_name", "crop", "place"):
+        v = details[k]
+        if not isinstance(v, str) or not 0 < len(v.strip()) <= DETAIL_TEXT_MAX:
+            raise ValueError(f"{k} must be 1-{DETAIL_TEXT_MAX} characters")
+        out[k] = masking.mask_numbers(" ".join(v.split()))
+    mobile = details["mobile"]
+    m = _MOBILE_RE.fullmatch(re.sub(r"[\s-]", "", mobile)) if isinstance(mobile, str) else None
+    if not m:
+        raise ValueError("mobile must be a Philippine mobile number, e.g. 0917 123 4567")
+    out["mobile"] = masking.mask_numbers("0" + m.group(1))  # Hard rule 9: only the last 4 digits are kept
+    amount = details["loan_amount"]
+    if isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= LOAN_AMOUNT_MAX:
+        raise ValueError(f"loan_amount must be a whole number of pesos, 1-{LOAN_AMOUNT_MAX:,}")
+    out["loan_amount"] = amount
+    return {k: out[k] for k in DETAIL_KEYS}
+
+
+def _details_logged_shape(d) -> bool:
+    """What clean_details() returns, as the Case timeline accepts it: nothing unchecked, nothing unmasked."""
+    if not isinstance(d, dict) or list(d) != list(DETAIL_KEYS):
+        return False
+    texts = [d[k] for k in ("full_name", "crop", "place")]
+    return all(isinstance(v, str) and 0 < len(v) <= DETAIL_TEXT_MAX and not masking.has_unmasked_number(v) for v in texts) \
+        and isinstance(d["mobile"], str) and re.fullmatch(r"X{7}\d{4}", d["mobile"]) is not None \
+        and type(d["loan_amount"]) is int and 0 < d["loan_amount"] <= LOAN_AMOUNT_MAX
+
+
+def _same_name(a: str, b: str) -> bool:
+    norm = lambda x: " ".join(re.sub(r"[^\w\s]", " ", x.casefold()).split())
+    return norm(a) == norm(b)
 RETRY_KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")  # one per submission, made by the client (e.g. a UUID)
 OPENED_VIA = ("officer_screen", "borrower_chat")
 REPLY_ANSWER_SOURCE = "replies.answer"
@@ -578,7 +621,10 @@ class CaseEngine:
             raise DecisionGuardError(f"{kind} text holds an ID or account number that was not masked (Hard rule 9)")
         if kind == "application_received":
             # The borrower's own words when they apply: checked for shape, not wording (like a reply).
-            if set(payload) != APPLICATION_KEYS or not isinstance(payload["text"], str)                     or not 0 < len(payload["text"]) <= replies.MAX_REPLY or payload["channel"] not in ("chat", "sms"):
+            if "details" in payload and not _details_logged_shape(payload["details"]):
+                raise DecisionGuardError("application_received details must be the checked answers "
+                                         f"{list(DETAIL_KEYS)}, with the mobile number masked (Hard rule 9)")
+            if set(payload) - {"details"} != APPLICATION_KEYS or not isinstance(payload["text"], str)                     or not 0 < len(payload["text"]) <= replies.MAX_REPLY or payload["channel"] not in ("chat", "sms"):
                 raise DecisionGuardError(f"application_received payload must be {sorted(APPLICATION_KEYS)}, "
                                          f"text 1-{replies.MAX_REPLY} chars, channel chat or sms")
             return
@@ -1218,7 +1264,7 @@ class CaseEngine:
     def open_case(self, sample_case: str, language: Optional[str] = None, reader: str = "offline",
                   message_mode: str = "offline", actor: str = "borrower",
                   application_text: Optional[str] = None, channel: str = "chat",
-                  retry_key: Optional[str] = None) -> CaseState:
+                  retry_key: Optional[str] = None, details: Optional[dict] = None) -> CaseState:
         """Open a Case. With `application_text` the borrower started it by applying in chat: their
         words are logged as written ("application_received", actor borrower) right after
         case_opened, and the agent loop then runs on the first visit as usual.
@@ -1227,7 +1273,10 @@ class CaseEngine:
         derived from it, so a retry of the same submission gets the existing Case back with nothing
         written, and the store refuses a second Case even when two requests race. The same key
         with a different application raises CaseConflictError. Without a key every call opens a
-        new Case, as the demo and the officer screen expect."""
+        new Case, as the demo and the officer screen expect.
+
+        `details` are the answers the chat collected one question at a time and the borrower
+        confirmed (DETAIL_KEYS); they need `application_text` and are logged with it."""
         intake = process.load_case(sample_case)  # KeyError for unknown cases
         if language is not None and language not in solution.LANG_NAMES:
             raise ValueError(f"unsupported language {language!r}")
@@ -1235,8 +1284,14 @@ class CaseEngine:
             application_text = masking.mask_numbers(application_text.strip())  # Hard rule 9
             if not 0 < len(application_text) <= replies.MAX_REPLY:
                 raise ValueError(f"the application message must be 1-{replies.MAX_REPLY} characters")
+        if details is not None:
+            if application_text is None:
+                raise ValueError("application details come with the borrower's application message")
+            details = clean_details(details)
         application = None if application_text is None else \
             {"text": application_text, "channel": channel, "language": language or intake.preferred_language}
+        if details is not None:
+            application["details"] = details
         if retry_key is not None:
             if not RETRY_KEY_RE.fullmatch(retry_key):
                 raise ValueError("the retry key must be 8-64 letters, digits, '-' or '_'")
@@ -1279,7 +1334,8 @@ class CaseEngine:
         """A retry of a submission that already opened `case_id`: the same application gets that
         Case back and nothing is written; a different one under the same key is refused."""
         st = self.get(case_id)
-        prev = None if st.application is None else {k: st.application[k] for k in APPLICATION_KEYS}
+        prev = None if st.application is None else \
+            {k: st.application[k] for k in APPLICATION_KEYS | {"details"} if k in st.application}
         if prev != application:
             raise CaseConflictError(f"this retry key was already used for a different application (case {case_id}); "
                                     "send a new key for a new application")
@@ -1632,6 +1688,8 @@ class CaseEngine:
         done = [VisitView(**v) for _, v in sorted(visits.items()) if "loan_file" in v]
         pending = [r["reply_id"] for r in reply_log
                    if r["seq"] > last_view_seq and r["reading"] and r["reading"]["needs_officer"]]
+        if application and application.get("details"):  # computed by code, never stored (Hard rule 1)
+            application["checks"] = {"name_matches_record": _same_name(application["details"]["full_name"], o["applicant"])}
         return CaseState(case_id=case_id, sample_case=o["sample_case"], applicant=o["applicant"],
                          borrower_id=o["borrower_id"], application_id=o["application_id"],
                          preferred_language=o["preferred_language"], language=o["language"], reader=o["reader"],

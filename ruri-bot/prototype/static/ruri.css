@@ -193,3 +193,8 @@ label.ack input { flex:none; margin:1px 0 0; }
 .composer .send { display:flex; gap:10px; align-items:flex-end; }
 .composer textarea { border-radius:22px; padding:12px 18px; font-size:16px; min-height:48px; }
 .composer .send button { flex:none; height:48px; padding:0 22px; }
+
+/* the borrower's confirmed chat answers on the officer's Loan file */
+dl.answers { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:8px 0; }
+dl.answers dt { font-weight:700; color:var(--ink-2, inherit); }
+dl.answers dd { margin:0; overflow-wrap:anywhere; }

@@ -199,3 +199,8 @@ details.presenter #demoWho { border-bottom:1px dashed var(--hair); padding-botto
 details.presenter #demoWho select { margin-top:6px; font-size:16px; }
 details.presenter #phoneCheck { border-bottom:1px dashed var(--hair); padding-bottom:12px; }
 details.presenter #phoneCheckOut { margin-top:8px; font-size:14px; }
+
+/* the borrower's answers, shown back before they confirm and on their application */
+.bubble dl.answers { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:10px 0 0; }
+.bubble dl.answers dt { font-weight:700; opacity:.8; }
+.bubble dl.answers dd { margin:0; overflow-wrap:anywhere; }

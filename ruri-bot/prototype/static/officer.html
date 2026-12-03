@@ -1058,6 +1058,17 @@ function renderReplies() {
     d.appendChild(el('div', 'Application · applied by ' + (current.application.channel === 'sms' ? 'SMS' : 'chat') + ' in ' +
       langName(current.application.language) + ' · ' + current.application.at.replace('T', ' ').slice(0, 19), 'note'));
     d.appendChild(el('div', current.application.text));
+    const det = current.application.details;
+    if (det) {  // the answers the borrower gave one at a time in chat and confirmed; the mobile number stays masked
+      const dl = el('dl', null, 'answers');
+      [['Name', det.full_name], ['Mobile', det.mobile], ['Farm', det.crop],
+       ['Amount asked', '\u20b1' + Number(det.loan_amount).toLocaleString('en-PH')], ['Place', det.place]]
+        .forEach(([k, v]) => { dl.appendChild(el('dt', k)); dl.appendChild(el('dd', v)); });
+      d.appendChild(dl);
+      const same = current.application.checks && current.application.checks.name_matches_record;
+      d.appendChild(el('div', same ? 'Name matches the record (' + current.case.applicant + ').'
+        : 'Name differs from the record (' + current.case.applicant + '): check with the borrower.', same ? 'note' : 'err'));
+    }
     box.appendChild(d);
   }
   if (!current.replies.length) { box.appendChild(el('p', 'No chat replies from the borrower yet.', 'note')); return; }

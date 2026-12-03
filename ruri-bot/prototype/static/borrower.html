@@ -29,6 +29,8 @@ window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 
 
   <section id="view-borrower">
     <!-- Start an application: three numbered steps -->
+    <!-- After the first tap the chat asks for the borrower's details one question at a time, shows
+         them back on a summary, and opens the application only when the borrower confirms (Hard rule 3). -->
     <!-- No application yet: the chat starts here. The bank greets the borrower in their language; one tap
          (or their own words) starts the application. The presenter picks which synthetic borrower to play
          in the "For the presenter" box below. -->
@@ -37,7 +39,7 @@ window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 
         <h2 id="hStart" data-t="messages"></h2>
         <div class="chat" id="startChat" aria-live="polite"></div>
         <div id="startBox">
-          <div class="samples"><button id="startApply" class="primary" type="button"><span data-t="startApplyBtn"></span></button></div>
+          <div class="samples" id="startSamples"><button id="startApply" class="primary" type="button"><span data-t="startApplyBtn"></span></button></div>
           <div class="send">
             <textarea id="applyText" rows="1" maxlength="1000" aria-labelledby="hStart"></textarea>
             <button id="sendApply" type="button"><span data-t="send"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
@@ -154,6 +156,18 @@ const UI = {
     listen: 'Listen', stopListen: 'Stop',
     startHello: "Good day! I'm the bank's helper for farm loans. Tap the button below to start, or type your own message.",
     startApplyBtn: 'I want to apply for a farm loan', startApplyText: 'Good day. I want to apply for a farm loan.',
+    askName: 'Thank you! First, what is your full name?',
+    askMobile: 'What is your mobile number? The bank will text you here.',
+    askCrop: 'What do you farm? For example: rice, corn, vegetables, hogs.',
+    askAmount: 'How much do you want to borrow, in pesos?',
+    askPlace: 'Where is your farm? Write the barangay and town.',
+    badMobile: 'That does not look like a mobile number. Please write it like 0917 123 4567.',
+    badAmount: 'Please write the amount in numbers only, for example 25000.',
+    badText: 'Please write a short answer (up to 100 letters).',
+    confirmAsk: 'Please check your answers. Is everything correct?',
+    confirmYes: 'Yes, send to the bank', confirmEdit: 'Change an answer', pickEdit: 'Which answer do you want to change?',
+    stepOf: (i, n) => 'Question ' + i + ' of ' + n, detailsTitle: 'Your details',
+    lblName: 'Name', lblMobile: 'Mobile', lblCrop: 'Farm', lblAmount: 'Amount', lblPlace: 'Place',
     speak: 'Speak', voiceStart: 'Start speaking', listening: 'Listening… tap the microphone again to stop.',
     voiceLocal: 'Your voice is written down on this phone.',
     voiceCloud: "Your voice is sent to the browser's speech service to be written down (test only).",
@@ -190,6 +204,18 @@ const UI = {
     listen: 'Pakinggan', stopListen: 'Itigil',
     startHello: 'Magandang araw! Ako ang katulong ng bangko para sa pautang pansakahan. Pindutin ang button sa ibaba para magsimula, o mag-type ng sarili mong mensahe.',
     startApplyBtn: 'Gusto kong mag-apply ng pautang pansakahan', startApplyText: 'Magandang araw po. Gusto ko pong mag-apply ng pautang pansakahan.',
+    askName: 'Salamat po! Una, ano ang buong pangalan mo?',
+    askMobile: 'Ano ang numero ng cellphone mo? Dito magte-text ang bangko.',
+    askCrop: 'Ano ang sinasaka o inaalagaan mo? Halimbawa: palay, mais, gulay, baboy.',
+    askAmount: 'Magkano ang gusto mong hiramin, sa piso?',
+    askPlace: 'Saan ang sakahan mo? Isulat ang barangay at bayan.',
+    badMobile: 'Mukhang hindi ito numero ng cellphone. Isulat ito nang ganito: 0917 123 4567.',
+    badAmount: 'Isulat ang halaga sa numero lang, halimbawa 25000.',
+    badText: 'Pakisulat ng maikling sagot (hanggang 100 titik).',
+    confirmAsk: 'Pakitingnan ang mga sagot mo. Tama ba ang lahat?',
+    confirmYes: 'Oo, ipadala sa bangko', confirmEdit: 'Baguhin ang isang sagot', pickEdit: 'Aling sagot ang gusto mong baguhin?',
+    stepOf: (i, n) => 'Tanong ' + i + ' sa ' + n, detailsTitle: 'Ang mga detalye mo',
+    lblName: 'Pangalan', lblMobile: 'Cellphone', lblCrop: 'Sakahan', lblAmount: 'Halaga', lblPlace: 'Lugar',
     speak: 'Magsalita', voiceStart: 'Magsimulang magsalita', listening: 'Nakikinig… pindutin ulit ang mikropono para huminto.',
     voiceLocal: 'Isinusulat ang boses mo sa cellphone na ito.',
     voiceCloud: 'Ipinapadala ang boses mo sa speech service ng browser para maisulat (test lang).',
@@ -226,6 +252,18 @@ const UI = {
     listen: 'Paminawa', stopListen: 'Hunong',
     startHello: 'Maayong adlaw! Ako ang katabang sa bangko para sa pautang sa uma. Pindota ang button sa ubos aron magsugod, o i-type ang imong kaugalingong mensahe.',
     startApplyBtn: 'Gusto ko mo-apply og pautang sa uma', startApplyText: 'Maayong adlaw. Gusto ko mo-apply og pautang sa uma.',
+    askName: 'Salamat! Una, unsa ang imong tibuok ngalan?',
+    askMobile: 'Unsa ang numero sa imong cellphone? Diri mo-text ang bangko.',
+    askCrop: 'Unsa ang imong gitanom o gialagaan? Pananglitan: humay, mais, utanon, baboy.',
+    askAmount: 'Pila ang gusto nimong hulamon, sa pesos?',
+    askPlace: 'Asa ang imong uma? Isulat ang barangay ug lungsod.',
+    badMobile: 'Murag dili kini numero sa cellphone. Isulat kini sama niini: 0917 123 4567.',
+    badAmount: 'Isulat ang kantidad sa numero lang, pananglitan 25000.',
+    badText: 'Palihug isulat ang mubo nga tubag (hangtod 100 ka letra).',
+    confirmAsk: 'Palihug susiha ang imong mga tubag. Husto ba tanan?',
+    confirmYes: 'Oo, ipadala sa bangko', confirmEdit: 'Usba ang usa ka tubag', pickEdit: 'Asa nga tubag ang gusto nimong usbon?',
+    stepOf: (i, n) => 'Pangutana ' + i + ' sa ' + n, detailsTitle: 'Imong mga detalye',
+    lblName: 'Ngalan', lblMobile: 'Cellphone', lblCrop: 'Uma', lblAmount: 'Kantidad', lblPlace: 'Lugar',
     speak: 'Pagsulti', voiceStart: 'Sugdi pagsulti', listening: 'Naminaw… pindota pag-usab ang mikropono aron mohunong.',
     voiceLocal: 'Gisulat ang imong tingog niining cellphone.',
     voiceCloud: 'Gipadala ang imong tingog sa speech service sa browser aron masulat (test ra).',
@@ -474,7 +512,9 @@ function show(j) {
   const sid = j.case.case_id;
   if (j.application) {  // the borrower started this Case by applying in chat: their words, as written
     const a = bubble(t('you') + ' · ' + t('application'), 'borrower');
-    a.appendChild(el('div', j.application.text)); chat.appendChild(a);
+    a.appendChild(el('div', j.application.text));
+    if (j.application.details) a.appendChild(answersList(j.application.details));
+    chat.appendChild(a);
   }
   j.rounds.forEach(r => {
     const names = r.round === 1 ? r.files : r.new_files;
@@ -544,11 +584,99 @@ let applyCases = [], uiPicked = false;
 // so the bank gets one Case, not two. A different borrower or different text makes a new application.
 let applyKey = null, applyKeyFor = null;
 function sampleCase() { return applyCases.find(x => x.case_id === $('applyWho').value); }
+// Step by step: after the first tap the bank asks one question at a time, checks each answer,
+// shows them all back, and sends nothing until the borrower taps "Yes" (Hard rule 3). The server
+// checks every answer again (case_engine.clean_details) and keeps the mobile number masked.
+const QUESTIONS = [
+  { k: 'full_name', ask: 'askName', lbl: 'lblName' },
+  { k: 'mobile', ask: 'askMobile', lbl: 'lblMobile' },
+  { k: 'crop', ask: 'askCrop', lbl: 'lblCrop' },
+  { k: 'loan_amount', ask: 'askAmount', lbl: 'lblAmount' },
+  { k: 'place', ask: 'askPlace', lbl: 'lblPlace' },
+];
+// intake.log holds what was said: the bank's lines by key, so they follow the language buttons
+let intake = null;
+const peso = n => '₱' + Number(n).toLocaleString('en-PH');
+function shownAnswer(k, v) { return k === 'loan_amount' ? peso(v) : String(v); }
+function answersList(d) {
+  const dl = el('dl', null, 'answers');
+  QUESTIONS.forEach(q => { if (d[q.k] == null) return; dl.appendChild(el('dt', t(q.lbl))); dl.appendChild(el('dd', shownAnswer(q.k, d[q.k]))); });
+  return dl;
+}
+function checkAnswer(k, raw) {
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (k === 'mobile') {
+    return /^(?:\+?63|0)9\d{9}$/.test(raw.replace(/[\s-]/g, '')) ? { value: text } : { err: 'badMobile' };
+  }
+  if (k === 'loan_amount') {
+    const d = raw.replace(/₱|php|pesos?|piso|[,\s]/gi, '').replace(/\.0+$/, '');
+    const n = /^\d+$/.test(d) ? Number(d) : 0;
+    return n > 0 && n <= 10000000 ? { value: n } : { err: 'badAmount' };
+  }
+  return text && text.length <= 100 ? { value: text } : { err: 'badText' };
+}
+function say(entry) { intake.log.push(entry); }
+function askNext() {
+  if (intake.step < QUESTIONS.length) say({ bank: QUESTIONS[intake.step].ask, n: intake.step + 1 });
+  else say({ bank: 'confirmAsk', details: { ...intake.answers } });
+  drawStart();
+}
+function startIntake(text) {
+  $('err').textContent = '';
+  if (!text) { fail(t('needText2')); return; }
+  intake = { text, answers: {}, step: 0, editing: false, picking: false, log: [{ you: text }] };
+  askNext();
+}
+function answer(raw) {
+  $('err').textContent = '';
+  if (!raw.trim()) { fail(t('needText2')); return; }
+  const q = QUESTIONS[intake.step], r = checkAnswer(q.k, raw);
+  say({ you: r.err ? raw.trim() : shownAnswer(q.k, r.value) });
+  $('applyText').value = '';
+  if (r.err) { say({ bank: r.err }); drawStart(); return; }
+  intake.answers[q.k] = r.value;
+  if (intake.editing) { intake.editing = false; intake.step = QUESTIONS.length; } else intake.step++;
+  askNext();
+}
+function tapButton(label, onclick, primary) {
+  const b = el('button'); b.type = 'button'; if (primary) b.className = 'primary';
+  b.appendChild(el('span', label)); b.onclick = onclick; return b;
+}
+function drawTaps() {
+  const box = $('startSamples');
+  [...box.children].forEach(n => { if (n.id !== 'startApply') n.remove(); });
+  $('startApply').hidden = !!intake;
+  const confirming = intake && intake.step >= QUESTIONS.length;
+  $('applyText').closest('.send').hidden = !!confirming;
+  if (!intake) return;
+  if (confirming && intake.picking) {
+    QUESTIONS.forEach((q, i) => box.appendChild(tapButton(t(q.lbl) + ': ' + shownAnswer(q.k, intake.answers[q.k]), () => {
+      say({ you: t(q.lbl) }); intake.picking = false; intake.editing = true; intake.step = i; askNext();
+    })));
+  } else if (confirming) {
+    box.appendChild(tapButton(t('confirmYes'), () => startApplication(intake.text, { ...intake.answers }), true));
+    box.appendChild(tapButton(t('confirmEdit'), () => { say({ you: t('confirmEdit') }); say({ bank: 'pickEdit' }); intake.picking = true; drawStart(); }));
+  } else if (QUESTIONS[intake.step].k === 'full_name' && sampleCase()) {
+    // the presenter's synthetic borrower, one tap away (the field is still theirs to type)
+    box.appendChild(tapButton(sampleCase().applicant, () => answer(sampleCase().applicant)));
+  }
+}
 function drawStart() {
   const chat = $('startChat'); chat.replaceChildren();
   const b = bubble(t('bank'), 'bank'); b.appendChild(el('div', t('startHello'))); addListen(b, t('startHello'), ui);
   chat.appendChild(b);
+  (intake ? intake.log : []).forEach(m => {
+    if (m.you != null) { const y = bubble(t('you'), 'borrower'); y.appendChild(el('div', m.you)); chat.appendChild(y); return; }
+    const words = t(m.bank);
+    const k = bubble(t('bank') + (m.n ? ' · ' + t('stepOf')(m.n, QUESTIONS.length) : ''), 'bank');
+    k.appendChild(el('div', words));
+    if (m.details) k.appendChild(answersList(m.details));
+    addListen(k, words, ui); chat.appendChild(k);
+  });
+  chat.scrollTop = chat.scrollHeight;
   $('applyText').placeholder = $('replyText').placeholder;
+  drawTaps();
+  if (intake && intake.step < QUESTIONS.length && !intake.picking) $('applyText').focus({ preventScroll: true });
 }
 async function loadApply() {
   drawStart();
@@ -563,26 +691,28 @@ function newKey() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
     : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 }
-$('applyWho').onchange = () => { applyKey = null; if (!uiPicked && sampleCase()) setUi(sampleCase().preferred_language); };
-async function startApplication(text) {
+$('applyWho').onchange = () => { applyKey = null; if (!uiPicked && sampleCase()) setUi(sampleCase().preferred_language); else if (intake) drawStart(); };
+async function startApplication(text, details) {
   $('err').textContent = '';
-  if (!text) { fail(t('needText2')); return; }
-  const keyFor = [$('applyWho').value, uiPicked ? ui : '', text].join('\n');
+  const keyFor = [$('applyWho').value, uiPicked ? ui : '', text, JSON.stringify(details)].join('\n');
   if (!applyKey || applyKeyFor !== keyFor) { applyKey = newKey(); applyKeyFor = keyFor; }
   busy(true);
   try {
     // the language the borrower picked at the top, or (if they didn't) their usual one
     const j = await getJSON('/v2/engine/cases', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sample_case: $('applyWho').value, language: uiPicked ? ui : null, application_text: text, channel: 'chat', retry_key: applyKey }) });
+      body: JSON.stringify({ sample_case: $('applyWho').value, language: uiPicked ? ui : null, application_text: text, details, channel: 'chat', retry_key: applyKey }) });
     applyKey = null;
     history.replaceState(null, '', '/borrower?case=' + encodeURIComponent(j.engine_case_id));
-    $('applyText').value = '';
+    $('applyText').value = ''; intake = null;
     show(j); scrollTo({ top: 0 });
   } catch (e) { fail(e.message); }
   finally { busy(false); }
 }
-$('startApply').onclick = () => startApplication(t('startApplyText'));
-$('sendApply').onclick = () => startApplication($('applyText').value.trim());
+$('startApply').onclick = () => startIntake(t('startApplyText'));
+$('sendApply').onclick = () => {
+  const v = $('applyText').value;
+  if (!intake) { $('applyText').value = ''; startIntake(v.trim()); } else answer(v);
+};
 $('applyText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('sendApply').click(); } };
 
 async function load() {

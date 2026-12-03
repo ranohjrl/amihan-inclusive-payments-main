@@ -850,12 +850,22 @@ def _engine_view(st) -> JSONResponse:
                                     "metrics": eng.metrics(st.case_id).model_dump(mode="json")})
 
 
+class ApplicationDetails(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=100)
+    mobile: str = Field(..., min_length=10, max_length=20)
+    crop: str = Field(..., min_length=1, max_length=100)
+    loan_amount: int = Field(..., gt=0, le=10_000_000)
+    place: str = Field(..., min_length=1, max_length=100)
+
+
 class OpenCaseRequest(BaseModel):
     sample_case: str
     language: Optional[Literal["en", "tl", "ceb", "taglish", "ilo", "hil"]] = None
     # set when the borrower starts the Case by applying in chat (the Borrower view); the officer
     # screen leaves it out. Logged as written on the Case timeline, never rewritten.
     application_text: Optional[str] = Field(None, max_length=1000)
+    # the answers the chat asked for one at a time and the borrower confirmed (case_engine.DETAIL_KEYS)
+    details: Optional[ApplicationDetails] = None
     channel: Literal["chat", "sms"] = "chat"
     # one per submission, made by the client: a retry with the same key gets the same Case back
     # instead of a second one (CLAUDE.md "No duplicates"). Optional; without it every call opens a Case.
@@ -894,7 +904,8 @@ def engine_open(request: Request, body: OpenCaseRequest):
     st = with_live_budget(request, _engine_call, eng.open_case, body.sample_case, language=body.language,
                           reader=v2_reader(), message_mode=msg_mode,
                           application_text=body.application_text, channel=body.channel,
-                          retry_key=body.retry_key)
+                          retry_key=body.retry_key,
+                          details=body.details.model_dump() if body.details else None)
     if body.application_text:
         st = _notify_officers(eng, st)
     resp = _engine_view(st)
