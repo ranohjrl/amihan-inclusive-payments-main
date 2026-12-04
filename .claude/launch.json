@@ -4,14 +4,31 @@
     {
       "name": "ruribot-offline",
       "runtimeExecutable": "powershell",
-      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location ruri-bot\\prototype; $env:DEMO_OFFLINE='1'; .\\.venv\\Scripts\\uvicorn app:app --port 8000"],
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "Set-Location ruri-bot\\prototype; $env:DEMO_OFFLINE='1'; .\\.venv\\Scripts\\uvicorn app:app --port 8000"
+      ],
       "port": 8000
     },
     {
       "name": "ruribot-offline-mac",
       "runtimeExecutable": "/bin/sh",
-      "runtimeArgs": ["-c", "cd ruri-bot/prototype && DEMO_OFFLINE=1 exec .venv/bin/uvicorn app:app --port 8000"],
+      "runtimeArgs": [
+        "-c",
+        "cd ruri-bot/prototype && DEMO_OFFLINE=1 exec .venv/bin/uvicorn app:app --port 8000"
+      ],
       "port": 8000
+    },
+    {
+      "name": "ruribot-local-hermes",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "Set-Location ruri-bot\\prototype; $env:DEMO_OFFLINE='1'; $env:CASE_STORE_DIR=$env:USERPROFILE + '/ruribot-local/cases'; $env:OFFICERS_FILE=$env:USERPROFILE + '/ruribot-local/officers.json'; $n=$env:USERPROFILE + '/ruribot-local/notify.ps1'; if (Test-Path $n) { . $n }; .\\.venv\\Scripts\\python.exe -m uvicorn app:app --port 8011"
+      ],
+      "port": 8011
     }
   ]
 }

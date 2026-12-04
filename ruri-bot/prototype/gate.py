@@ -41,8 +41,8 @@ OFFICER_PAGES = {"/", "/static/officer.html"}
 # Officer-only API: the queue, all-Case metrics and policy routes, and per-Case officer actions.
 # A Case's own read and the borrower's create, upload and reply routes stay open.
 OFFICER_CASE_RE = re.compile(r"/v2/engine/cases/[^/]+/(officer-view|officer-decision|metrics|events|policy-search"
-                             r"|messages/[^/]+/(send|cancel|review)|replies/[^/]+/translate|core/(customer|loans|deposits)"
-                             r"|proposals|proposals/[^/]+|proposals/[^/]+/(approve|reject)|document-images/[^/]+)")
+                             r"|messages/[^/]+/(send|cancel|review)|replies/[^/]+/translate|core/(customer|loans|deposits)|verify-documents"
+                             r"|proposals|proposals/[^/]+|proposals/[^/]+/(approve|reject)|document-images/[^/]+|attachments/[^/]+)")
 
 router = APIRouter()
 log = logging.getLogger("gate")

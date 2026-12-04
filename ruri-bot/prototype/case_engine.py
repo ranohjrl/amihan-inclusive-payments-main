@@ -60,6 +60,7 @@ import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -106,16 +107,19 @@ EVENT_KINDS = ("case_opened", "documents_submitted", "lookup", "extraction", "ch
                # ADR 0007: the app told the officers on Telegram that a borrower applied
                "officer_notified",
                # ADR 0008: a write tool's proposal, and what became of it (only an officer applies one)
-               "action_proposed", "action_approved", "action_rejected", "action_expired")
+               "action_proposed", "action_approved", "action_rejected", "action_expired",
+               # ADR 0010: an officer opened a paper the borrower attached (who, which hash; never the bytes)
+               "attachment_viewed")
 MODEL_CALL_KEYS = {"call", "model", *model_usage.TOKEN_FIELDS, "cost_usd"}  # tokens and estimated cost only
 REFUSAL_KEYS = {"call", "reason", "calls_needed", "detail"}  # which call, why, how many: no names or files
 PLANNER_KINDS = ("plan", "plan_outcome")                    # written only by actor "planner", and it writes nothing else
 PERSON_KINDS = {"officer_viewed": "officer", "officer_decision": "officer", "officer_search": "officer",
                 "borrower_reply": "borrower", "application_received": "borrower",
                 "message_cancelled": "officer", "message_reviewed": "officer",
-                "action_approved": "officer", "action_rejected": "officer"}
+                "action_approved": "officer", "action_rejected": "officer", "attachment_viewed": "officer"}
 OFFICER_KINDS = ("officer_viewed", "officer_decision", "officer_search",  # the only kinds actor "officer" may write
-                 "message_sent", "message_cancelled", "message_reviewed", "action_approved", "action_rejected")
+                 "message_sent", "message_cancelled", "message_reviewed", "action_approved", "action_rejected",
+                 "attachment_viewed")
 # The dispatcher queues a borrower follow-up and sends or holds it, as autonomy.decide() says; it writes nothing else.
 # Only it queues or holds; a message is sent by the dispatcher (supervised) or by an officer (a held message).
 DISPATCHER_KINDS = ("message_queued", "message_sent", "message_held")
@@ -266,6 +270,15 @@ class DecisionGuardError(ValueError):
     """Raised when something would record an automated decision. Nothing is written."""
 
 
+class AttachmentChangedError(RuntimeError):
+    """ADR 0010: a kept paper no longer matches the SHA-256 it is kept under. Refused, never served."""
+
+
+def attachments_on() -> bool:
+    """ADR 0010: papers are kept only when ATTACHMENT_STORE=local (off by default)."""
+    return (os.environ.get("ATTACHMENT_STORE") or "").strip().lower() == "local"
+
+
 class CaseConflictError(ValueError):
     """The request conflicts with the case's current state (closed case, newer loan file)."""
 
@@ -376,11 +389,17 @@ class _BatchingStore:
     with what it wrote) instead of reading it again: one read per operation. Other threads always
     read the store."""
 
+    def attachment_dir(self, case_id: str) -> Optional[Path]:
+        """ADR 0010: the file store's kept-papers folder for a Case; None on a store that keeps no papers."""
+        fn = getattr(self.store, "attachment_dir", None)
+        return None if fn is None else fn(case_id)
+
     def __init__(self, store: CaseStore):
         self.store = store
         self._lock = threading.RLock()
         self._heads: dict[str, case_store.Head] = {}
         self._pending: dict[str, _Pending] = {}
+        self._pending_ext: dict[str, list[tuple[int, str, str]]] = {}  # readings held with the Case's events
         self._seen: dict[str, list[dict]] = {}  # Case timelines read in the current operation
         self._owner: Optional[int] = None
         self._depth = 0
@@ -428,8 +447,22 @@ class _BatchingStore:
 
     def flush(self, case_id: str) -> None:
         with self._lock:
+            held = self._pending_ext.pop(case_id, None)  # dropped whatever happens next
             p = self._pending.pop(case_id, None)  # dropped whatever happens next
-            if p is None:
+            ext_error: Optional[BaseException] = None
+            if held:
+                # readings first, in one write: an event that records a reading comes after it (the cut below)
+                try:
+                    self.store.save_extractions(case_id, {k: b for _, k, b in held})
+                except Exception as e:
+                    ext_error = e
+                    cut = min(i for i, _, _ in held)  # events from the first held reading on are not written
+                    if p is not None:
+                        del p.events[cut:]
+                        del p.fields[cut:]
+            if p is None or not p.events:
+                if ext_error is not None:
+                    raise ext_error
                 return
             events = p.events
             try:
@@ -457,11 +490,13 @@ class _BatchingStore:
             self._heads[case_id] = case_store.Head(events[-1]["seq"], events[-1]["hash"])
             if case_id in self._seen:
                 self._seen[case_id].extend(copy.deepcopy(events))
+            if ext_error is not None:
+                raise ext_error
 
     def flush_all(self) -> None:
         with self._lock:
             errors = []
-            for case_id in list(self._pending):
+            for case_id in list(set(self._pending) | set(self._pending_ext)):
                 try:
                     self.flush(case_id)
                 except Exception as e:
@@ -477,8 +512,10 @@ class _BatchingStore:
                 self._seen[case_id] = []
 
     def save_extraction(self, case_id: str, key: str, body: str) -> None:
-        # not a read of the Case timeline, and saved before the event that records its hash
-        self.store.save_extraction(case_id, key, body)
+        # held with the Case's events: written in one statement before them (see flush)
+        with self._lock:
+            p = self._pending.get(case_id)
+            self._pending_ext.setdefault(case_id, []).append((len(p.events) if p else 0, key, body))
 
     # ----- reads: held events are written first -----
     def events(self, case_id: str) -> list[dict]:
@@ -560,6 +597,11 @@ def _operation_method(fn):
 
 # ---------- the engine ----------
 
+def _without(text: str, case_id: Optional[str]) -> str:
+    """The text with this Case's ID taken out: a record ID, not a number to mask (eval case 34)."""
+    return text.replace(case_id, " ") if case_id else text
+
+
 class CaseEngine:
     def __init__(self, store: "CaseStore | Path | str | None" = None):
         """`store` is a CaseStore, or a directory for a file store. None: case_store.from_env()."""
@@ -598,7 +640,7 @@ class CaseEngine:
     def events(self, case_id: str) -> tuple[Event, ...]:
         return tuple(Event.model_validate(e) for e in self._read_raw(case_id))
 
-    def _guard(self, kind: str, payload: dict, citations, actor: str) -> None:
+    def _guard(self, kind: str, payload: dict, citations, actor: str, case_id: Optional[str] = None) -> None:
         if kind not in EVENT_KINDS:
             raise DecisionGuardError(f"event kind {kind!r} is not allowed")
         if (kind in PERSON_KINDS and PERSON_KINDS[kind] != actor) or (actor == "officer" and kind not in OFFICER_KINDS) \
@@ -631,7 +673,7 @@ class CaseEngine:
         if kind == "officer_notified":
             # A fixed notice the app's code sent (ADR 0007): shape checked here; its text then gets the
             # decision-wording scan below, like any agent output.
-            if set(payload) != OFFICER_NOTIFIED_KEYS or actor != "system" or payload["channel"] != "telegram"                     or masking.has_unmasked_number(str(payload["text"])):
+            if set(payload) != OFFICER_NOTIFIED_KEYS or actor != "system" or payload["channel"] != "telegram"                     or masking.has_unmasked_number(_without(str(payload["text"]), case_id)):  # the Case ID is a record ID (eval case 34)
                 raise DecisionGuardError(f"officer_notified payload must be {sorted(OFFICER_NOTIFIED_KEYS)}, "
                                          "by system, on telegram, masked")
         if kind == "reply_translated":
@@ -688,6 +730,8 @@ class CaseEngine:
             raise DecisionGuardError("a loan file must carry officer_decision 'pending'")
         if kind == "officer_viewed" and set(payload) - {"officer", "loan_file_sha256", "status"}:
             raise DecisionGuardError("officer_viewed records who looked, not what they decided")
+        if kind == "attachment_viewed" and set(payload) != {"officer", "attachment_sha256"}:
+            raise DecisionGuardError("attachment_viewed records who opened which paper, never its bytes")
 
     @staticmethod
     def _guard_action(kind: str, payload: dict) -> None:
@@ -726,7 +770,7 @@ class CaseEngine:
     def _append(self, case_id: str, visit: int, actor: str, kind: str, source: str,
                 citations=(), payload: Optional[dict] = None) -> Event:
         payload = payload or {}
-        self._guard(kind, payload, citations, actor)
+        self._guard(kind, payload, citations, actor, case_id)
         # Held and chained by self._db, validated before it is held; written with the rest of the
         # operation's events in one store write (see _BatchingStore).
         return self._db.append(case_id, {
@@ -871,18 +915,102 @@ class CaseEngine:
         evs = self.events(case_id)
         if not evs or evs[0].payload.get("opened_via") != "borrower_chat":
             return None
-        if any(e.kind == "officer_notified" for e in evs):
+        if any(e.kind == "officer_notified" and e.payload.get("notice") == "new_application" for e in evs):
             return None
         st = self.get(case_id)
         items, _ = self.outstanding(st)
         text = notify.new_application_text(case_id, st.applicant, evs[0].payload.get("product") or "",
                                            st.status, [it.key for it in items], notifier.public_url)
-        sent = notifier.send(text)
+        sent = notifier.send(text, record_ids=(case_id,))
         payload = {"notice": "new_application", "channel": "telegram", "recipients": sent.recipients,
                    "delivered": sent.delivered, "error": sent.error, "text": text}
         visit = st.visits[-1].visit if st.visits else 1
         self._append(case_id, visit, "system", "officer_notified", "notify.telegram", [], payload)
         return payload
+
+    @_operation_method
+    def notify_documents_received(self, case_id: str, notifier) -> Optional[dict]:
+        """ADR 0009 step 1: tell the officers on Telegram that a return visit brought documents. Once per
+        visit. The text is built by code from the Case's counts (never the borrower's words, no
+        decision); the attempt is logged with its result, never the token or chat IDs. Never raises
+        because of Telegram: the upload already stands."""
+        import notify
+        st = self.get(case_id)
+        last = st.visits[-1]
+        if last.visit < 2:
+            return None
+        evs = self.events(case_id)
+        if any(e.kind == "officer_notified" and e.payload.get("notice") == "documents_received" and e.visit == last.visit
+               for e in evs):
+            return None
+        lf = last.loan_file
+        open_items = [r["label"] for r in lf.get("document_matrix", []) if r.get("status") != "present"]
+        text = notify.documents_received_text(case_id, last.visit, len(last.new_files), len(lf.get("flags", [])),
+                                              open_items, notifier.public_url)
+        sent = notifier.send(text, record_ids=(case_id,))
+        payload = {"notice": "documents_received", "channel": "telegram", "recipients": sent.recipients,
+                   "delivered": sent.delivered, "error": sent.error, "text": text}
+        self._append(case_id, last.visit, "system", "officer_notified", "notify.telegram", [], payload)
+        return payload
+
+    @_operation_method
+    def verify_documents(self, case_id: str, officer: str) -> dict:
+        """ADR 0009 step 2: the latest visit's document checks, read from the Case's own loan file and
+        check trace, for an officer (or Hermes acting for one). Per document: its requirement, status
+        and the flagged checks that cite it. Per check: passed, flagged or not_checked, with its clause
+        and evidence. Facts only: no image, no document text, no verdict. Logged on the Case timeline
+        with who asked. Reads only."""
+        officer = (officer or "").strip()
+        if not officer or len(officer) > 80:
+            raise ValueError("officer name required (max 80 characters)")
+        st = self.get(case_id)
+        last = st.visits[-1]
+        lf = last.loan_file
+        names = [Path(f).name for f in last.files]
+        rows = {r["file"]: r for r in lf.get("document_matrix", []) if r.get("file")}
+        flags = lf.get("flags", [])
+        checks, clauses = [], []
+        for e in self.events(case_id):
+            if e.visit != last.visit or e.kind != "check" or "result" not in e.payload:
+                continue
+            name = e.source.split("check:", 1)[-1]
+            if name == "completeness":
+                continue
+            clause = e.citations[0] if e.citations else None
+            clauses.extend(e.citations)
+            result = {"pass": "passed", "flag": "flagged", "not_checked": "not_checked"}[e.payload["result"]]
+            mine = [f for f in flags if f.get("check") == name]
+            if result == "not_checked":
+                detail = e.payload.get("reason", "")
+            elif result == "flagged":
+                detail = "; ".join(f["detail"] for f in mine)
+            else:
+                detail = "no flag raised on this visit"
+            checks.append({"check": name, "clause": clause, "result": result, "detail": detail,
+                           "evidence": sorted({ev for f in mine for ev in f.get("evidence", [])})})
+        documents = []
+        for name in names:
+            r = rows.get(name)
+            cites = [f for f in flags if any(str(ev).split("#")[0] == name for ev in f.get("evidence", []))]
+            documents.append({
+                "file": name,
+                "requirement": {"item": r["item"], "label": r["label"], "clause": r["clause"]} if r else None,
+                "status": r["status"] if r else "not_on_checklist",
+                "reason": (r or {}).get("reason", ""),
+                "checks": [{"check": f["check"], "clause": f["clause"], "result": "flagged", "detail": f["detail"],
+                            "evidence": list(f.get("evidence", []))} for f in cites],
+            })
+        counts = {k: sum(1 for c in checks if c["result"] == k) for k in ("passed", "flagged", "not_checked")}
+        self._append(case_id, last.visit, "lookup", "lookup", "lookup.officer_document_checks", sorted(set(clauses)),
+                     {"query": {"visit": last.visit}, "found": bool(names), "data_source": "case timeline",
+                      "requested_by": officer, "documents": len(documents), **counts,
+                      "loan_file_sha256": last.loan_file_sha256})
+        return {"case_id": case_id, "visit": last.visit, "status": last.status,
+                "loan_file_sha256": last.loan_file_sha256, "policy_version": lf.get("policy_version"),
+                "documents": documents, "checks": checks, "counts": counts,
+                "attribution": "A passing check is reported for the Case: the engine does not record which "
+                               "document each passing check read, so it is not attached to a document.",
+                "requested_by": officer}
 
     @_operation_method
     def officer_core_lookup(self, case_id: str, officer: str, what: str) -> dict:
@@ -1264,7 +1392,8 @@ class CaseEngine:
     def open_case(self, sample_case: str, language: Optional[str] = None, reader: str = "offline",
                   message_mode: str = "offline", actor: str = "borrower",
                   application_text: Optional[str] = None, channel: str = "chat",
-                  retry_key: Optional[str] = None, details: Optional[dict] = None) -> CaseState:
+                  retry_key: Optional[str] = None, details: Optional[dict] = None,
+                  documents: Optional[list[str]] = None, upload_names: Optional[list[str]] = None) -> CaseState:
         """Open a Case. With `application_text` the borrower started it by applying in chat: their
         words are logged as written ("application_received", actor borrower) right after
         case_opened, and the agent loop then runs on the first visit as usual.
@@ -1276,8 +1405,16 @@ class CaseEngine:
         new Case, as the demo and the officer screen expect.
 
         `details` are the answers the chat collected one question at a time and the borrower
-        confirmed (DETAIL_KEYS); they need `application_text` and are logged with it."""
+        confirmed (DETAIL_KEYS); they need `application_text` and are logged with it.
+
+        `documents` are the papers the borrower attached when applying: visit 1 reads these instead
+        of the sample borrower's documents. Like a return visit, files outside samples_20 are named
+        for this visit in a temporary directory removed when the visit is done (bytes are never
+        kept), and each is read once here. Without `documents` the sample documents are used, as the
+        officer screen and the 6-document demo expect."""
         intake = process.load_case(sample_case)  # KeyError for unknown cases
+        if documents is not None and not documents:
+            raise ValueError("no documents submitted")
         if language is not None and language not in solution.LANG_NAMES:
             raise ValueError(f"unsupported language {language!r}")
         if application_text is not None:
@@ -1314,7 +1451,14 @@ class CaseEngine:
                 if retry_key is None:
                     raise
                 return self._retried(case_id, application)  # another request with this key got there first
-        with self._lock, self._metered(case_id, 1):
+        with self._lock, tempfile.TemporaryDirectory(prefix="ruribot_visit_") as tmp, self._metered(case_id, 1):
+            fresh, covers = None, None
+            if documents is not None:
+                staged = self._stage(tmp, 1, documents, upload_names)
+                fresh = {f: process.read_document(Path(f), reader) for f in staged}  # read once here
+                covers = sorted({i for i in (solution._item_for_doctype(d.doc_type) for d in fresh.values()) if i})
+                intake = intake.model_copy(update={"files": tuple(staged)})
+                self._keep_attachments(case_id, staged)
             self._append(case_id, 1, "system", "case_opened", "case_engine.open_case", [f"{intake.ref}.applicant"],
                          {"sample_case": sample_case, "applicant": intake.applicant, "borrower_id": intake.borrower_id,
                           "application_id": intake.application_id, "product": intake.product,
@@ -1324,10 +1468,13 @@ class CaseEngine:
             if application is not None:
                 self._append(case_id, 1, "borrower", "application_received", f"borrower.{channel}",
                              [f"{intake.ref}.application_id"], dict(application))
+            submitted = {"files": self._describe(intake.files), "superseded": []}
+            if covers is not None:
+                submitted["covers"] = covers
             self._append(case_id, 1, actor, "documents_submitted", f"{actor}.upload",
-                         [Path(f).name for f in intake.files],
-                         {"files": self._describe(intake.files), "superseded": []})
-            self._run_visit(case_id, 1, intake, as_of, reader, message_mode, language, "open", trigger="case_opened")
+                         [Path(f).name for f in intake.files], submitted)
+            self._run_visit(case_id, 1, intake, as_of, reader, message_mode, language, "open", trigger="case_opened",
+                            fresh=fresh)
         return self.get(case_id)
 
     def _retried(self, case_id: str, application: Optional[dict]) -> CaseState:
@@ -1357,6 +1504,23 @@ class CaseEngine:
                         out.pop(f["name"], None)  # a later non-sample file with the same name
         return out
 
+    @staticmethod
+    def _stage(tmp: str, visit: int, paths: list[str], upload_names: Optional[list[str]] = None) -> list[str]:
+        """Name each upload for this visit in `tmp` (removed when the visit is done); synthetic
+        samples in samples_20 are used where they are."""
+        stored = []
+        for i, p in enumerate(paths, start=1):
+            p = Path(p)
+            if SAMPLES_20.resolve() in p.resolve().parents:
+                stored.append(str(p))
+                continue
+            name = (upload_names[i - 1] if upload_names else p.name)
+            stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(name).stem)[:60] or "file"
+            dest = Path(tmp) / f"visit{visit}_{i:02d}_{stem}{Path(name).suffix[:8] or '.bin'}"
+            shutil.copyfile(p, dest)
+            stored.append(str(dest))
+        return stored
+
     def _describe(self, paths) -> list[dict]:
         return [{"name": Path(p).name, "path": str(p), "sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()}
                 for p in paths]
@@ -1375,18 +1539,9 @@ class CaseEngine:
             raise CaseConflictError(f"case {case_id} is closed ({st.officer_decision} by a loan officer); "
                                     "open a new case for a new application")
         visit = len(st.visits) + 1
-        stored = []
         with self._lock, tempfile.TemporaryDirectory(prefix="ruribot_visit_") as tmp, self._metered(case_id, visit):
-            for i, p in enumerate(paths, start=1):
-                p = Path(p)
-                if SAMPLES_20.resolve() in p.resolve().parents:
-                    stored.append(str(p))
-                    continue
-                name = (upload_names[i - 1] if upload_names else p.name)
-                stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(name).stem)[:60] or "file"
-                dest = Path(tmp) / f"visit{visit}_{i:02d}_{stem}{Path(name).suffix[:8] or '.bin'}"
-                shutil.copyfile(p, dest)
-                stored.append(str(dest))
+            stored = self._stage(tmp, visit, paths, upload_names)
+            self._keep_attachments(case_id, stored)
             intake = self._intake(st)
             prior_types = self._last_doc_types(case_id)  # doc type of each current file, from extraction events
             covered, fresh = set(), {}
@@ -1404,6 +1559,71 @@ class CaseEngine:
             self._run_visit(case_id, visit, intake.model_copy(update={"files": files}), st.as_of, st.reader,
                             st.message_mode, st.language, st.status, trigger="documents_submitted", fresh=fresh)
         return self.get(case_id)
+
+    def _keep_attachments(self, case_id: str, paths) -> None:
+        """ADR 0010: with ATTACHMENT_STORE=local, keep each paper the app read under its SHA-256, in
+        the Case's folder. Synthetic samples in samples_20 are not copied. Off by default."""
+        if not attachments_on() or not paths:
+            return
+        d = self._db.attachment_dir(case_id)
+        if d is None:
+            raise RuntimeError("ATTACHMENT_STORE=local needs the file store; the database store does not keep "
+                               "papers yet (ADR 0010)")
+        d.mkdir(parents=True, exist_ok=True)
+        for p in paths:
+            p = Path(p)
+            if SAMPLES_20.resolve() in p.resolve().parents:
+                continue
+            data = p.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            dest = d / sha
+            if not dest.exists():
+                tmp = d / f".{sha}.tmp"
+                tmp.write_bytes(data)
+                tmp.replace(dest)
+
+    def kept_attachments(self, case_id: str) -> dict[str, str]:
+        """ADR 0010: the papers kept for a Case, file name -> SHA-256 (the latest upload of each name that is
+        still kept). Empty unless the local store is on. Lists names and hashes only; reads no paper."""
+        if not attachments_on():
+            return {}
+        folder = self._db.attachment_dir(case_id)
+        if folder is None:
+            return {}
+        out: dict[str, str] = {}
+        for e in self.events(case_id):
+            if e.kind == "documents_submitted":
+                for f in e.payload["files"]:
+                    if (folder / f["sha256"]).is_file():
+                        out[f["name"]] = f["sha256"]
+                    else:
+                        out.pop(f["name"], None)
+        return out
+
+    @_operation_method
+    def read_attachment(self, case_id: str, sha256: str, officer: str) -> Optional[bytes]:
+        """ADR 0010: one paper the borrower attached, for a signed-in officer. None when no paper is kept
+        under that hash. AttachmentChangedError when the bytes no longer match the hash. Logged as
+        attachment_viewed with the officer and the hash, never the bytes."""
+        officer = (officer or "").strip()
+        if not officer or len(officer) > 80:
+            raise ValueError("officer name required (max 80 characters)")
+        st = self.get(case_id)  # KeyError for an unknown Case
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256 or "") or not attachments_on():
+            return None
+        folder = self._db.attachment_dir(case_id)
+        if folder is None:
+            return None
+        path = folder / sha256
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise AttachmentChangedError("the kept file no longer matches its hash")
+        visit = st.visits[-1].visit if st.visits else 1
+        self._append(case_id, visit, "officer", "attachment_viewed", f"officer:{officer}", [],
+                     {"officer": officer, "attachment_sha256": sha256})
+        return data
 
     @_operation_method
     def record_officer_view(self, case_id: str, officer: str) -> CaseState:

@@ -40,6 +40,15 @@ window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 
         <div class="chat" id="startChat" aria-live="polite"></div>
         <div id="startBox">
           <div class="samples" id="startSamples"><button id="startApply" class="primary" type="button"><span data-t="startApplyBtn"></span></button></div>
+          <!-- the borrower's own papers, attached before anything is sent (eval case 33) -->
+          <div class="tray" id="applyTray" hidden>
+            <input id="applyFiles" class="vh" type="file" multiple accept="image/*,application/pdf">
+            <label class="attach pick" id="applyAttach" for="applyFiles"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg><span data-t="pickPhotos"></span></label>
+            <p class="chosen" id="applyChosen" hidden></p>
+            <label class="ack" for="applyAck"><input id="applyAck" type="checkbox"> These are synthetic test documents only</label>
+            <button id="applyNext" class="big" type="button"><span data-t="papersNext"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
+            <p class="datanotice"><b>Synthetic test documents only.</b> In live mode, uploaded documents are sent to Anthropic's Claude API to be read. This app does not store them. Never upload a real borrower's papers.</p>
+          </div>
           <div class="send">
             <textarea id="applyText" rows="1" maxlength="1000" aria-labelledby="hStart"></textarea>
             <button id="sendApply" type="button"><span data-t="send"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
@@ -115,7 +124,7 @@ window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 
       <div id="demoWho">
         <label for="applyWho">Which synthetic borrower you play</label>
         <select id="applyWho"></select>
-        <p class="note">Synthetic borrowers only: never type a real person's details. Starting an application sends this borrower's sample documents with it.</p>
+        <p class="note">Synthetic borrowers only: never type a real person's details. The borrower attaches photos of their papers before sending; offline, only copies of this borrower's synthetic sample images (in <code>samples_20</code>) can be read.</p>
       </div>
       <p><b>Simulated.</b> A presenter plays the borrower here to show what the borrower would see. No real borrower uses this screen, and it takes synthetic documents only. RuriBot answers questions about what to bring, citing the bank's checklist; anything it cannot answer goes to a loan officer. A reply never changes the file: documents do. A loan officer makes every decision.</p>
       <div id="banner" hidden></div>
@@ -165,6 +174,8 @@ const UI = {
     badAmount: 'Please write the amount in numbers only, for example 25000.',
     badText: 'Please write a short answer (up to 100 letters).',
     confirmAsk: 'Please check your answers. Is everything correct?',
+    askPapers: 'Now add photos of your papers for the loan. Tap the camera to take or choose them. The bank will tell you if anything is missing.',
+    papersNext: 'Next', lblPapers: 'Papers', photos: k => k + (k === 1 ? ' photo' : ' photos'),
     confirmYes: 'Yes, send to the bank', confirmEdit: 'Change an answer', pickEdit: 'Which answer do you want to change?',
     stepOf: (i, n) => 'Question ' + i + ' of ' + n, detailsTitle: 'Your details',
     lblName: 'Name', lblMobile: 'Mobile', lblCrop: 'Farm', lblAmount: 'Amount', lblPlace: 'Place',
@@ -213,6 +224,8 @@ const UI = {
     badAmount: 'Isulat ang halaga sa numero lang, halimbawa 25000.',
     badText: 'Pakisulat ng maikling sagot (hanggang 100 titik).',
     confirmAsk: 'Pakitingnan ang mga sagot mo. Tama ba ang lahat?',
+    askPapers: 'Ngayon, maglagay ng litrato ng mga papeles mo para sa pautang. Pindutin ang camera para kumuha o pumili. Sasabihin ng bangko kung may kulang pa.',
+    papersNext: 'Susunod', lblPapers: 'Papeles', photos: k => k + ' litrato',
     confirmYes: 'Oo, ipadala sa bangko', confirmEdit: 'Baguhin ang isang sagot', pickEdit: 'Aling sagot ang gusto mong baguhin?',
     stepOf: (i, n) => 'Tanong ' + i + ' sa ' + n, detailsTitle: 'Ang mga detalye mo',
     lblName: 'Pangalan', lblMobile: 'Cellphone', lblCrop: 'Sakahan', lblAmount: 'Halaga', lblPlace: 'Lugar',
@@ -261,6 +274,8 @@ const UI = {
     badAmount: 'Isulat ang kantidad sa numero lang, pananglitan 25000.',
     badText: 'Palihug isulat ang mubo nga tubag (hangtod 100 ka letra).',
     confirmAsk: 'Palihug susiha ang imong mga tubag. Husto ba tanan?',
+    askPapers: 'Karon, ibutang ang litrato sa imong mga papeles para sa pautang. Pindota ang camera aron mokuha o mopili. Isulti sa bangko kung naa pay kulang.',
+    papersNext: 'Sunod', lblPapers: 'Papeles', photos: k => k + ' ka litrato',
     confirmYes: 'Oo, ipadala sa bangko', confirmEdit: 'Usba ang usa ka tubag', pickEdit: 'Asa nga tubag ang gusto nimong usbon?',
     stepOf: (i, n) => 'Pangutana ' + i + ' sa ' + n, detailsTitle: 'Imong mga detalye',
     lblName: 'Ngalan', lblMobile: 'Cellphone', lblCrop: 'Uma', lblAmount: 'Kantidad', lblPlace: 'Lugar',
@@ -598,9 +613,10 @@ const QUESTIONS = [
 let intake = null;
 const peso = n => '₱' + Number(n).toLocaleString('en-PH');
 function shownAnswer(k, v) { return k === 'loan_amount' ? peso(v) : String(v); }
-function answersList(d) {
+function answersList(d, photos) {
   const dl = el('dl', null, 'answers');
   QUESTIONS.forEach(q => { if (d[q.k] == null) return; dl.appendChild(el('dt', t(q.lbl))); dl.appendChild(el('dd', shownAnswer(q.k, d[q.k]))); });
+  if (photos != null) { dl.appendChild(el('dt', t('lblPapers'))); dl.appendChild(el('dd', t('photos')(photos))); }
   return dl;
 }
 function checkAnswer(k, raw) {
@@ -618,13 +634,14 @@ function checkAnswer(k, raw) {
 function say(entry) { intake.log.push(entry); }
 function askNext() {
   if (intake.step < QUESTIONS.length) say({ bank: QUESTIONS[intake.step].ask, n: intake.step + 1 });
-  else say({ bank: 'confirmAsk', details: { ...intake.answers } });
+  else if (!intake.papersDone) say({ bank: 'askPapers' });  // the borrower's own papers, never the sample set
+  else say({ bank: 'confirmAsk', details: { ...intake.answers }, photos: intake.files.length });
   drawStart();
 }
 function startIntake(text) {
   $('err').textContent = '';
   if (!text) { fail(t('needText2')); return; }
-  intake = { text, answers: {}, step: 0, editing: false, picking: false, log: [{ you: text }] };
+  intake = { text, answers: {}, step: 0, editing: false, picking: false, files: [], papersDone: false, log: [{ you: text }] };
   askNext();
 }
 function answer(raw) {
@@ -646,17 +663,23 @@ function drawTaps() {
   const box = $('startSamples');
   [...box.children].forEach(n => { if (n.id !== 'startApply') n.remove(); });
   $('startApply').hidden = !!intake;
-  const confirming = intake && intake.step >= QUESTIONS.length;
-  $('applyText').closest('.send').hidden = !!confirming;
+  const answered = !!intake && intake.step >= QUESTIONS.length;
+  const papers = answered && !intake.papersDone, confirming = answered && intake.papersDone;
+  $('applyText').closest('.send').hidden = answered;
+  $('applyTray').hidden = !papers;
+  if (papers) drawChosen();
   if (!intake) return;
   if (confirming && intake.picking) {
     QUESTIONS.forEach((q, i) => box.appendChild(tapButton(t(q.lbl) + ': ' + shownAnswer(q.k, intake.answers[q.k]), () => {
       say({ you: t(q.lbl) }); intake.picking = false; intake.editing = true; intake.step = i; askNext();
     })));
+    box.appendChild(tapButton(t('lblPapers') + ': ' + t('photos')(intake.files.length), () => {
+      say({ you: t('lblPapers') }); intake.picking = false; intake.papersDone = false; askNext();
+    }));
   } else if (confirming) {
-    box.appendChild(tapButton(t('confirmYes'), () => startApplication(intake.text, { ...intake.answers }), true));
+    box.appendChild(tapButton(t('confirmYes'), () => startApplication(intake.text, { ...intake.answers }, intake.files), true));
     box.appendChild(tapButton(t('confirmEdit'), () => { say({ you: t('confirmEdit') }); say({ bank: 'pickEdit' }); intake.picking = true; drawStart(); }));
-  } else if (QUESTIONS[intake.step].k === 'full_name' && sampleCase()) {
+  } else if (!answered && QUESTIONS[intake.step].k === 'full_name' && sampleCase()) {
     // the presenter's synthetic borrower, one tap away (the field is still theirs to type)
     box.appendChild(tapButton(sampleCase().applicant, () => answer(sampleCase().applicant)));
   }
@@ -670,7 +693,7 @@ function drawStart() {
     const words = t(m.bank);
     const k = bubble(t('bank') + (m.n ? ' · ' + t('stepOf')(m.n, QUESTIONS.length) : ''), 'bank');
     k.appendChild(el('div', words));
-    if (m.details) k.appendChild(answersList(m.details));
+    if (m.details) k.appendChild(answersList(m.details, m.photos));
     addListen(k, words, ui); chat.appendChild(k);
   });
   chat.scrollTop = chat.scrollHeight;
@@ -692,15 +715,36 @@ function newKey() {
     : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 }
 $('applyWho').onchange = () => { applyKey = null; if (!uiPicked && sampleCase()) setUi(sampleCase().preferred_language); else if (intake) drawStart(); };
-async function startApplication(text, details) {
+function drawChosen() {
+  const k = intake ? intake.files.length : 0, c = $('applyChosen');
+  c.hidden = !k; c.replaceChildren(); if (k) c.append(icon('check'), t('chosen')(k));
+}
+$('applyFiles').onchange = () => {
+  if (!intake) return;
+  intake.files = [...$('applyFiles').files]; $('applyFiles').value = '';
+  drawChosen();
+};
+$('applyNext').onclick = () => {
   $('err').textContent = '';
-  const keyFor = [$('applyWho').value, uiPicked ? ui : '', text, JSON.stringify(details)].join('\n');
+  if (!intake.files.length) { fail(t('needPhoto')); return; }
+  if (!$('applyAck').checked) { fail(t('needTick')); return; }
+  say({ you: t('photos')(intake.files.length) }); intake.papersDone = true; askNext();
+};
+async function startApplication(text, details, files) {
+  $('err').textContent = '';
+  const keyFor = [$('applyWho').value, uiPicked ? ui : '', text, JSON.stringify(details),
+                  files.map(f => f.name + ':' + f.size).join('|')].join('\n');
   if (!applyKey || applyKeyFor !== keyFor) { applyKey = newKey(); applyKeyFor = keyFor; }
   busy(true);
   try {
     // the language the borrower picked at the top, or (if they didn't) their usual one
-    const j = await getJSON('/v2/engine/cases', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sample_case: $('applyWho').value, language: uiPicked ? ui : null, application_text: text, details, channel: 'chat', retry_key: applyKey }) });
+    // multipart: the answers as the same JSON, and the borrower's own papers (eval case 33)
+    const fd = new FormData();
+    fd.append('application', JSON.stringify({ sample_case: $('applyWho').value, language: uiPicked ? ui : null,
+      application_text: text, details, channel: 'chat', retry_key: applyKey }));
+    if (!addAck(fd, $('applyAck'))) { fail(t('needTick')); return; }
+    files.forEach(f => fd.append('files', f));
+    const j = await getJSON('/v2/engine/cases', { method: 'POST', body: fd });
     applyKey = null;
     history.replaceState(null, '', '/borrower?case=' + encodeURIComponent(j.engine_case_id));
     $('applyText').value = ''; intake = null;

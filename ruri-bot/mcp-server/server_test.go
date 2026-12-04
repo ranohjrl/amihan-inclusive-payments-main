@@ -79,6 +79,12 @@ func (f *fakeApp) handler(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"case_id":"C07-aaaa1111","proposal_id":"P-0123456789ab","tool":"draft_loan_packet",` +
 			`"status":"waiting_for_officer","expires_at":"2026-12-03T05:00:00.000+08:00",` +
 			`"note":"Nothing has changed yet. A loan officer must review this on the officer screen."}`))
+	case r.URL.Path == "/v2/engine/cases/C07-aaaa1111/verify-documents":
+		_, _ = w.Write([]byte(`{"case_id":"C07-aaaa1111","visit":2,"status":"flagged","loan_file_sha256":"ab12",` +
+			`"documents":[{"file":"id.png","status":"present","checks":[{"check":"name_consistency","result":"flagged",` +
+			`"evidence":["id.png#name_on_document"]}]}],"checks":[{"check":"no_past_due","result":"passed"}],` +
+			`"counts":{"passed":1,"flagged":1,"not_checked":0},"attribution":"x","requested_by":"hermes-demo",` +
+			`"loan_file_markdown":"should not pass"}`))
 	case r.URL.Path == "/v2/policy/search":
 		_, _ = w.Write([]byte(`{"query":"x","hits":[],"citations":[]}`))
 	default:
@@ -123,7 +129,7 @@ func TestOnlyTheAgreedToolsExist(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	sort.Strings(names)
-	want := "check_completeness draft_loan_packet get_case get_customer get_deposit_summary get_loan_history search_policy"
+	want := "check_completeness draft_loan_packet get_case get_customer get_deposit_summary get_loan_history search_policy verify_documents"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("tools = %q, want %q", got, want)
 	}
@@ -175,6 +181,7 @@ func TestEachReadToolCallsOnlyItsRoute(t *testing.T) {
 		"check_completeness":  "GET /v2/engine/cases/C07-aaaa1111",
 		"get_loan_history":    "GET /v2/engine/cases/C07-aaaa1111/core/loans",
 		"get_deposit_summary": "GET /v2/engine/cases/C07-aaaa1111/core/deposits",
+		"verify_documents":    "GET /v2/engine/cases/C07-aaaa1111/verify-documents",
 	}
 	for tool, want := range cases {
 		s, fa, _ := newTestServer(t)
@@ -185,6 +192,36 @@ func TestEachReadToolCallsOnlyItsRoute(t *testing.T) {
 		if got[len(got)-1] != want {
 			t.Fatalf("%s called %v, want %s", tool, got, want)
 		}
+	}
+}
+
+func TestVerifyDocumentsReturnsTheAppsChecksAndNotTheWholeFile(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	res := call(t, s, "verify_documents", map[string]any{"case_id": "C07-aaaa1111"})
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Content[0].Text)
+	}
+	text := res.Content[0].Text
+	for _, want := range []string{`"documents"`, `"checks"`, `"counts"`, `"result": "flagged"`, `"id.png#name_on_document"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s in %s", want, text)
+		}
+	}
+	for _, not := range []string{"loan_file_markdown", "requested_by", "should not pass"} {
+		if strings.Contains(text, not) {
+			t.Fatalf("%s should not be in the verify answer", not)
+		}
+	}
+}
+
+func TestVerifyDocumentsRefusesExtraArguments(t *testing.T) {
+	s, fa, _ := newTestServer(t)
+	res := call(t, s, "verify_documents", map[string]any{"case_id": "C07-aaaa1111", "visit": 1})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "unknown argument") {
+		t.Fatalf("an extra argument must be refused before any request: %+v", res)
+	}
+	if n := len(fa.seen()); n != 0 {
+		t.Fatalf("a refused call reached the app (%d requests)", n)
 	}
 }
 
@@ -409,7 +446,7 @@ func TestStdioProtocol(t *testing.T) {
 	if initRes["protocolVersion"] != "2025-06-18" || initRes["capabilities"].(map[string]any)["tools"] == nil {
 		t.Fatalf("initialize = %v", initRes)
 	}
-	if n := len(lines[1]["result"].(map[string]any)["tools"].([]any)); n != 7 {
+	if n := len(lines[1]["result"].(map[string]any)["tools"].([]any)); n != 8 {
 		t.Fatalf("tools/list returned %d tools", n)
 	}
 	if lines[2]["result"].(map[string]any)["isError"] != false {
