@@ -32,7 +32,7 @@ import caps
 import gate
 import model_usage
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
@@ -111,6 +111,21 @@ async def who_is_asking(request: Request, call_next):
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
+    return response
+
+
+# The screens and their scripts and styles: the browser may keep a copy but must check for a newer
+# one each time (a 304 when unchanged), so an update shows without a hard refresh. A response that
+# already says how to cache (a document image) keeps its own rule.
+PAGE_PATHS = ("/", "/borrower", "/login")
+
+
+@app.middleware("http")
+async def revalidate_pages(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if (path in PAGE_PATHS or path.startswith("/static/")) and "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -483,7 +498,9 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 from typing import Literal, Optional  # noqa: E402
 
-from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: E402
+from starlette.datastructures import UploadFile as StarletteUploadFile  # noqa: E402
 
 SAMPLES_20 = BASE / "samples_20"
 V2_LANGS = ("en", "tl", "ceb", "taglish", "ilo", "hil")
@@ -844,6 +861,8 @@ def _engine_view(st) -> JSONResponse:
                                     # ADR 0008: write-tool proposals, for officers only
                                     "proposals": list(st.proposals) if _is_officer() else [],
                                     # documents the officer can see as images: synthetic samples only
+                                    # ADR 0010: the papers kept for this Case (name -> hash), for officers only
+                                    "attachments": eng.kept_attachments(st.case_id) if _is_officer() else {},
                                     "document_previews": sorted(eng.sample_document_images(st.case_id))
                                     if _is_officer() else [],
                                     "replies": _replies_for(st), "replies_for_officer": st.replies_for_officer,
@@ -896,16 +915,60 @@ class OfficerDecisionRequest(BaseModel):
     underwriting_reviewed: bool = False  # the officer reviewed Higala's underwriting result (required to approve or decline)
 
 
+def _open_request(raw) -> OpenCaseRequest:
+    """The create-Case body, from JSON or from the multipart `application` field: the same model,
+    and the same 422 when it does not fit."""
+    try:
+        return OpenCaseRequest.model_validate_json(raw or b"")
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_url=False, include_context=False))
+
+
+def _with_uploads(blobs, fn):
+    """Call fn(paths, names) with the uploads written to a temporary directory: the bytes live only
+    for this request, and the engine keeps readings, never documents."""
+    with tempfile.TemporaryDirectory(prefix="ruribot_upload_") as tmp:
+        paths, names = [], []
+        for i, (fname, data) in enumerate(blobs, start=1):
+            p = Path(tmp) / f"upload_{i:02d}"
+            p.write_bytes(data)
+            paths.append(str(p))
+            names.append(Path(fname).name)
+        return fn(paths, names)
+
+
 @app.post("/v2/engine/cases", status_code=201)
-def engine_open(request: Request, body: OpenCaseRequest):
+async def engine_open(request: Request):
+    """Open a Case. JSON body (OpenCaseRequest): the sample borrower's documents are attached, as
+    the officer screen and the demo expect. Multipart, when the borrower attaches their own papers
+    while applying in chat: `application` (the same JSON), `synthetic_ack` and `files`; visit 1
+    then reads only those files (eval case 33)."""
+    if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        form = await request.form()
+        body = _open_request(str(form.get("application") or ""))
+        require_ack(str(form.get("synthetic_ack") or ""))
+        files = [f for f in form.getlist("files") if isinstance(f, StarletteUploadFile)]
+        if not files:
+            raise HTTPException(400, "Add at least one document.")
+        return await run_in_threadpool(_engine_open, request, body, files)
+    return await run_in_threadpool(_engine_open, request, _open_request(await request.body()), None)
+
+
+def _engine_open(request: Request, body: OpenCaseRequest, files):
     eng, _ = _engine()
     _case_or_404(body.sample_case)
     msg_mode = "live" if mode() == "live" else "offline"
-    st = with_live_budget(request, _engine_call, eng.open_case, body.sample_case, language=body.language,
-                          reader=v2_reader(), message_mode=msg_mode,
-                          application_text=body.application_text, channel=body.channel,
-                          retry_key=body.retry_key,
-                          details=body.details.model_dump() if body.details else None)
+    kw = dict(language=body.language, reader=v2_reader(), message_mode=msg_mode,
+              application_text=body.application_text, channel=body.channel, retry_key=body.retry_key,
+              details=body.details.model_dump() if body.details else None)
+    if files is None:
+        st = with_live_budget(request, _engine_call, eng.open_case, body.sample_case, **kw)
+    else:
+        blobs = read_capped(files)
+        st = with_live_budget(request, _with_uploads, blobs,
+                              lambda paths, names: _engine_call(eng.open_case, body.sample_case, documents=paths,
+                                                                upload_names=names, **kw),
+                              reserve_up_front=live_reads_needed(blobs))
     if body.application_text:
         st = _notify_officers(eng, st)
     resp = _engine_view(st)
@@ -925,6 +988,21 @@ def _notify_officers(eng, st):
             return eng.get(st.case_id)
     except Exception as e:  # logged by kind only; the Case and its timeline are unaffected
         log.warning("officer notice not recorded for %s: %s", st.case_id, type(e).__name__)
+    return st
+
+
+def _notify_documents(eng, st):
+    """ADR 0009: a facts-only Telegram notice when a return visit brings documents. Off unless
+    configured; once per visit; it never fails the upload, which already stands."""
+    import notify
+    notifier = notify.Notifier.from_env()
+    if notifier is None:
+        return st
+    try:
+        if eng.notify_documents_received(st.case_id, notifier) is not None:
+            return eng.get(st.case_id)
+    except Exception as e:  # logged by kind only; the Case and its timeline are unaffected
+        log.warning("documents notice not recorded for %s: %s", st.case_id, type(e).__name__)
     return st
 
 
@@ -1050,24 +1128,17 @@ def engine_documents(request: Request, case_id: str, use_samples: str = Form("")
         fu = _followups().get(st.sample_case)
         if not fu:
             raise HTTPException(400, f"No sample follow-up documents for {st.sample_case}; upload files instead.")
-        return _engine_view(with_live_budget(request, _engine_call, eng.submit_documents, case_id,
-                                             [str(SAMPLES_20 / f) for f in fu["files"]]))
+        st_new = with_live_budget(request, _engine_call, eng.submit_documents, case_id,
+                                  [str(SAMPLES_20 / f) for f in fu["files"]])
+        return _engine_view(_notify_documents(eng, st_new))
     require_ack(synthetic_ack)
     if not files:
         raise HTTPException(400, "Add at least one document, or set use_samples=1.")
     blobs = read_capped(files)
-
-    def submit():
-        # the bytes live only for this request: the engine keeps readings, never documents
-        with tempfile.TemporaryDirectory(prefix="ruribot_upload_") as tmp:
-            paths, names = [], []
-            for i, (fname, data) in enumerate(blobs, start=1):
-                p = Path(tmp) / f"upload_{i:02d}"
-                p.write_bytes(data)
-                paths.append(str(p))
-                names.append(Path(fname).name)
-            return _engine_call(eng.submit_documents, case_id, paths, upload_names=names)
-    return _engine_view(with_live_budget(request, submit, reserve_up_front=live_reads_needed(blobs), case_id=case_id))
+    st_new = with_live_budget(request, _with_uploads, blobs,
+                              lambda paths, names: _engine_call(eng.submit_documents, case_id, paths, upload_names=names),
+                              reserve_up_front=live_reads_needed(blobs), case_id=case_id)
+    return _engine_view(_notify_documents(eng, st_new))
 
 
 @app.post("/v2/engine/cases/{case_id}/officer-view")
@@ -1179,6 +1250,37 @@ def engine_document_image(case_id: str, name: str):
         raise HTTPException(404, "File not kept: RuriBot keeps the reading of an uploaded document, not the file. "
                                  "Only synthetic sample documents can be shown.")
     return FileResponse(images[name], media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/v2/engine/cases/{case_id}/attachments/{sha256}")
+def engine_attachment(case_id: str, sha256: str):
+    """ADR 0010: officer-only (gate.py). A paper the borrower attached, kept under its SHA-256 when
+    ATTACHMENT_STORE=local. Logged on the Case timeline as attachment_viewed with the signed-in officer;
+    the bytes are never logged. A changed file is refused (409), never served."""
+    officer = gate.officer_for_token(_OFFICER_ASKING.get())
+    if not officer:
+        raise HTTPException(401, "Sign in as a loan officer to use this.")
+    eng, ce = _engine()
+    try:
+        data = _engine_call(eng.read_attachment, case_id, sha256, officer)
+    except ce.AttachmentChangedError:
+        raise HTTPException(409, "The kept file no longer matches its hash, so it is not shown.")
+    if data is None:
+        raise HTTPException(404, "No kept paper under that hash on this Case.")
+    return Response(content=data, media_type=sniff(data) or "application/octet-stream",
+                    headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/v2/engine/cases/{case_id}/verify-documents")
+def engine_verify_documents(case_id: str):
+    """ADR 0009: officer-only (gate.py). Each document's requirement, status and flagged checks, and each
+    check's result, from the Case's latest loan file. Logged on the Case timeline with the signed-in
+    officer who asked. The MCP read tool verify_documents wraps this. Reads only; no verdict."""
+    officer = gate.officer_for_token(_OFFICER_ASKING.get())
+    if not officer:
+        raise HTTPException(401, "Sign in as a loan officer to use this.")
+    eng, _ = _engine()
+    return _engine_call(eng.verify_documents, case_id, officer)
 
 
 @app.get("/v2/engine/cases/{case_id}/core/{what}")

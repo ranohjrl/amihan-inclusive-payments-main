@@ -82,6 +82,7 @@
     box-shadow:none; cursor:zoom-in; overflow:hidden; }
   button.docthumb:hover { border-color:var(--h-teal-700); background:var(--paper); box-shadow:none; }
   button.docthumb img { display:block; height:72px; width:auto; max-width:140px; object-fit:cover; }
+  button.docthumb.paperbtn { padding:6px 12px; font:inherit; font-size:14px; font-weight:600; color:var(--h-teal-800); }
   .docnote { margin:6px 0 0; font-size:12.5px; }
   dialog.docview { max-width:min(94vw, 920px); border:0; border-radius:var(--r-lg); padding:16px 18px; box-shadow:var(--shadow-lg, 0 10px 40px rgba(0,0,0,.25)); }
   dialog.docview::backdrop { background:rgba(18,18,18,.55); }
@@ -1166,6 +1167,18 @@ function cited(list, ul) {
 // ---------- the document itself, next to its reading (synthetic samples only; eval case 30) ----------
 // Uploaded bytes are never kept, so only documents whose content is a synthetic sample can be shown.
 function docThumb(name, label) {
+  const kept = (current.attachments || {})[name];  // ADR 0010: the borrower's own paper, kept by the local store
+  if (kept) {
+    // a button, not a thumbnail: each open of a kept paper is logged on the Case (attachment_viewed)
+    const v = el('button', 'View paper', 'docthumb paperbtn'); v.type = 'button';
+    v.setAttribute('aria-label', 'View the paper: ' + label);
+    v.onclick = () => {
+      const src = '/v2/engine/cases/' + encodeURIComponent(current.engine_case_id) + '/attachments/' + encodeURIComponent(kept);
+      $('docViewImg').src = src; $('docViewImg').alt = label + ' (borrower\'s paper)'; $('docViewTitle').textContent = label + ' · ' + name;
+      $('docView').showModal();
+    };
+    return v;
+  }
   if (!(current.document_previews || []).includes(name))
     return el('div', 'File not kept; reading only.', 'note docnote');
   const src = '/v2/engine/cases/' + encodeURIComponent(current.engine_case_id) + '/document-images/' + encodeURIComponent(name);

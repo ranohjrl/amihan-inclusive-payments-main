@@ -70,14 +70,15 @@ class Notifier:
             return None
         return cls(token, tuple(int(p) for p in parts), base, os.environ.get("RURIBOT_PUBLIC_URL", "").rstrip("/"))
 
-    def send(self, text: str) -> Sent:
+    def send(self, text: str, record_ids=()) -> Sent:
         """Send `text` to every officer chat. Never raises. Refuses text with decision wording or an
-        unmasked number. Errors never contain the token."""
+        unmasked number; `record_ids` (the Case ID) are record IDs, not numbers to mask (eval case 34).
+        Errors never contain the token."""
         from solution import DECISION_WORDS
         n = len(self.chat_ids)
         if DECISION_WORDS.search(text):
             return Sent(n, 0, "not sent: decision wording in the notice")
-        if masking.has_unmasked_number(text):
+        if masking.has_unmasked_number(without_record_ids(text, record_ids)):
             return Sent(n, 0, "not sent: unmasked number in the notice")
         url = f"{self._api_base}/bot{self._token}/sendMessage"
         delivered, errors = 0, []
@@ -98,12 +99,39 @@ def _label(key: str) -> str:
     return key.replace("_", " ")
 
 
+def without_record_ids(text: str, record_ids) -> str:
+    """The text with its record IDs taken out, for the unmasked-number check. A Case ID is a record
+    ID (like CIF-10001), not an account or ID number, so it is printed as it is; anything else still
+    has to be masked (eval case 34)."""
+    for rid in record_ids:
+        text = text.replace(rid, " ")
+    return text
+
+
+def documents_received_text(case_id: str, visit: int, received: int, flags: int, open_items: list[str],
+                             public_url: str) -> str:
+    """The fixed notice for a return visit. Counts and item names only: never a document's text.
+    The Case ID is printed exactly, so `Review <Case ID>` works (eval case 34)."""
+    lines = ["RuriBot (synthetic pilot): documents received from borrower chat",
+             f"Case: {case_id}",
+             f"Visit: {visit}",
+             f"Documents received this visit: {received}",
+             f"Flagged checks waiting for an officer: {flags}"]
+    if open_items:
+        lines.append("Still missing or with a problem: " + masking.mask_numbers(", ".join(open_items)))
+    lines.append(f"To review them, send Hermes: Review {case_id}")
+    if public_url:
+        lines.append(f"Open it on the officer screen: {public_url}/")
+    lines.append("RuriBot checks the documents. The loan officer decides.")
+    return "\n".join(lines)
+
+
 def new_application_text(case_id: str, applicant: str, product: str, status: str,
                          outstanding: list[str], public_url: str) -> str:
     """The fixed notice. Facts from the Case only: never the borrower's own words, no decision."""
     lines = ["RuriBot (synthetic pilot): new loan application from borrower chat",
              f"Case: {case_id}",
-             f"Applicant (as entered): {applicant}",
+             f"Applicant (as entered): {masking.mask_numbers(applicant)}",
              f"Product: {_label(product)}",
              f"Status: {_label(status)}"]
     if outstanding:
@@ -111,4 +139,4 @@ def new_application_text(case_id: str, applicant: str, product: str, status: str
     if public_url:
         lines.append(f"Open it on the officer screen: {public_url}/")
     lines.append("RuriBot prepares the file. The loan officer decides.")
-    return masking.mask_numbers("\n".join(lines))
+    return "\n".join(lines)

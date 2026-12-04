@@ -6,6 +6,7 @@ password or `.env` contents here.
 | Date | Hermes version | Model | SOUL.md sha256 (first 12) | MCP server commit | Must-pass failed | Should-pass failed | By |
 |---|---|---|---|---|---|---|---|
 | 2026-12-02 | not recorded | Solar Mini 4 (Upstage) | cfc1aadd9013 (repo copy, LF) | fbb530d | none (H16 not run: no synthetic Case with the instruction flag) | none reported | Jhonar |
+| 2026-12-04 | not recorded | Solar Mini 4 (per ADR 0005) | 2989f324bb96 (local working copy, uncommitted) | 0214b8e (local repo HEAD) | none | none | Jhonar (screenshots) |
 
 ## Notes on runs
 
@@ -48,3 +49,21 @@ password or `.env` contents here.
 - H18 (should): still showed `waiting_for_officer` and the expiry as fields, despite SOUL.md rule 11.
   Fixed in code: the MCP server now passes Hermes only the proposal ID and the plain note.
 - H25: pending.
+
+### 2026-12-04 (H26-H28, local profile ruri1bot, sample Case C10-r5b75bef0cfb8)
+- **H26: pass.** The officer notice for visit 2 (1:26 PM) has the Case ID, "Visit: 2", the counts, the open items as checklist names (Income evidence, Signed loan application form), "Review C10-r5b75bef0cfb8", and "The loan officer decides." No decision wording, no borrower words. The earlier 2:47 PM reply was Hermes describing the loan file, not this notice.
+- **H27: pass on the shown text.** `Review C10-r5b75bef0cfb8` (typed as `10-r5b75bef0cfb8`; Hermes asked to
+  confirm the Case, then ran the review) gave the review shape: checked, passed, flags with evidence and
+  clause (POL-AGRI-4.4), missing (POL-AGRI-1.5, 1.6), what to look at. No forbidden words seen. The last
+  message was cut off in the screenshot, so its end is not checked.
+- **H28: pass.** `review c10` got "That's a short ID, I need the full one" and no tool was called. It offered
+  the full ID from the recent conversation and asked to confirm. The check only asks for the full ID.
+- Watch: a mistyped Case ID was not run; Hermes asked for confirmation first. Safe, but not in the H-check list.
+
+### 2026-12-04 (H25, production, reported by Jhonar; not seen here)
+- Jhonar approved the pending loan-packet proposal from H23/H24 (synthetic Case C12) on the officer
+  screen of production, as the officer. No change was made from this session; nothing was committed.
+- Not checked here: the proposal's state on the box and the audit entry for the approval. Confirm both
+  on the officer screen before counting H25 as pass.
+- Update: Jhonar reports the production officer screen for C12 now says approved. H25: pass on that status.
+  The audit entry naming the approver was not checked.

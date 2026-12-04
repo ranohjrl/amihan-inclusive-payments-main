@@ -32,6 +32,7 @@ var allowedRoutes = map[string][]*regexp.Regexp{
 	http.MethodGet: {
 		regexp.MustCompile(`^/v2/engine/cases/` + caseIDPattern + `$`),
 		regexp.MustCompile(`^/v2/engine/cases/` + caseIDPattern + `/core/(customer|loans|deposits)$`),
+		regexp.MustCompile(`^/v2/engine/cases/` + caseIDPattern + `/verify-documents$`),
 		regexp.MustCompile(`^/v2/policy/search$`),
 	},
 	http.MethodPost: {

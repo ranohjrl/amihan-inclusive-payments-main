@@ -158,6 +158,12 @@ details.presenter button.alt:hover { background:var(--ink); color:#fff; box-shad
 .tray { margin:0 0 12px; padding:12px 14px; border-radius:12px; background:var(--h-teal-050); border:1px solid var(--h-teal-100); }
 .tray .chosen { margin:0 0 8px; }
 .tray #sendVisit { margin-top:10px; }
+/* the photo step while applying: the camera as a labelled button (eval case 33) */
+.tray .attach.pick { display:inline-flex; gap:10px; align-items:center; min-height:52px; padding:10px 18px; border-radius:999px; cursor:pointer;
+  background:#fff; border:1.5px solid var(--h-teal-700); color:var(--h-teal-800); font-size:17px; font-weight:700; }
+.tray .attach.pick:hover { background:var(--h-teal-100); }
+#applyFiles:focus-visible + .attach.pick { box-shadow:var(--ring); }
+.tray #applyNext { margin-top:12px; }
 .send { align-items:flex-end; }
 .send .attach { flex:none; display:grid; place-items:center; width:56px; height:56px; margin:0; border-radius:50%; cursor:pointer;
   background:var(--h-teal-050); color:var(--h-teal-800); font-size:26px; transition:background-color .14s linear; }

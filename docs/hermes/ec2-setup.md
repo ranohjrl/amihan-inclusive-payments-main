@@ -138,8 +138,8 @@ mcp_servers:
       RURIBOT_MCP_AUDIT_LOG: "${RURIBOT_MCP_AUDIT_LOG}"
     timeout: 120
     tools:
-      include: [get_case, check_completeness, search_policy, get_customer, get_loan_history, get_deposit_summary,
-                draft_loan_packet]
+      include: [get_case, check_completeness, verify_documents, search_policy, get_customer, get_loan_history,
+                get_deposit_summary, draft_loan_packet]
 ```
 `draft_loan_packet` (ADR 0008) only proposes: nothing changes until a loan officer approves it on the
 officer screen, and the app refuses approval from `hermes-demo`. Leave it out of `include` to keep

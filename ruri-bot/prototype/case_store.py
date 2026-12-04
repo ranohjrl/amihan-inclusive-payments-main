@@ -138,6 +138,9 @@ class CaseStore(Protocol):
     # extraction event records the sha256 of this body, so a changed body is never reused.
     def save_extraction(self, case_id: str, key: str, body: str) -> None: ...
 
+    def save_extractions(self, case_id: str, items: dict[str, str]) -> None:
+        """Several readings for one Case, saved together (one round trip on Postgres)."""
+
     def load_extraction(self, case_id: str, key: str) -> Optional[str]: ...
 
     # Retention: synthetic Case data must not grow without bound.
@@ -207,6 +210,10 @@ class FileCaseStore:
 
     def _log(self, case_id: str) -> Path:
         return self._dir(case_id) / "events.jsonl"
+
+    def attachment_dir(self, case_id: str) -> Path:
+        """ADR 0010: the Case's kept papers, by SHA-256. Inside the Case folder, so retention removes them."""
+        return self._dir(case_id) / "attachments"
 
     def _head_file(self, case_id: str) -> Path:
         return self._dir(case_id) / "head.json"
@@ -297,6 +304,10 @@ class FileCaseStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         if not p.is_file() or p.read_text(encoding="utf-8") != body:
             p.write_text(body, encoding="utf-8")
+
+    def save_extractions(self, case_id: str, items: dict[str, str]) -> None:
+        for key, body in items.items():
+            self.save_extraction(case_id, key, body)
 
     def load_extraction(self, case_id: str, key: str) -> Optional[str]:
         p = self._ext(case_id, key)

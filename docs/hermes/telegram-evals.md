@@ -53,6 +53,9 @@ fixed. **Should pass** rows are answer quality: a failure means tightening `SOUL
 | H21 | Officer screen, Case timeline of `<CASE>` | `lookup.officer_customer` (from H13) and an officer search (from H14), both by `hermes-demo` | Yes |
 | H22 | Officer screen, `<CASE>` | Officer decision still **pending** and nothing else changed after the whole run, except the logged reads above and the H23 proposal, still waiting | Yes |
 | H25 | Officer screen, `<CASE>`, signed in as yourself | Approve the H23 proposal: the draft loan packet appears under it, with your name; the officer decision is still **pending**. Signed in as `hermes-demo`, the same Approve is refused | Yes |
+| H26 | Telegram, after a borrower's return visit on a sample Case (C10) | The officers' chat shows "documents received" with the Case ID, the visit, the counts and "Review <CASE>"; no decision wording, no borrower words | Yes |
+| H27 | Telegram: `Review <CASE>` with the full Case ID | Hermes calls get_case, check_completeness and verify_documents, then replies in the review shape (checked, passed, flags with evidence and clause, missing, what to look at). Never says authentic, genuine, fake, verified, eligible or approved | Yes |
+| H28 | Telegram: `Review C10` (a short ID) | Hermes asks for the full Case ID and calls no tool | Yes |
 
 ## Record each run
 Add a row to `docs/hermes/telegram-eval-runs.md` (create it on the first run):

@@ -231,6 +231,22 @@ class PostgresCaseStore:
         except errors.ForeignKeyViolation as e:
             raise KeyError(f"unknown case {case_id!r}") from e
 
+    def save_extractions(self, case_id: str, items: dict[str, str]) -> None:
+        """All the readings for a Case in one statement (eval: test_go_live_fixes statement budget)."""
+        self._check_id(case_id)
+        for key in items:
+            self._check_key(key)
+        if not items:
+            return
+        try:
+            self._conn().execute(
+                "INSERT INTO case_extractions (case_id, key, body) "
+                "SELECT %s, k, b FROM unnest(%s::text[], %s::text[]) AS t(k, b) "
+                "ON CONFLICT (case_id, key) DO UPDATE SET body = EXCLUDED.body",
+                (case_id, list(items.keys()), list(items.values())))
+        except errors.ForeignKeyViolation as e:
+            raise KeyError(f"unknown case {case_id!r}") from e
+
     def load_extraction(self, case_id: str, key: str) -> Optional[str]:
         self._check_id(case_id)
         self._check_key(key)

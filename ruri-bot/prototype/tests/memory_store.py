@@ -71,5 +71,9 @@ class MemoryCaseStore:
     def save_extraction(self, case_id, key, body):
         self.extractions[(case_id, key)] = body
 
+    def save_extractions(self, case_id, items):
+        for key, body in items.items():
+            self.save_extraction(case_id, key, body)
+
     def load_extraction(self, case_id, key):
         return self.extractions.get((case_id, key))

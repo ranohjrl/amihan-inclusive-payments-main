@@ -107,6 +107,11 @@ func toolList() []Tool {
 		{"check_completeness", "What a Case still needs: each checklist item's status (present, problem, missing) with its " +
 			"clause, the open needs, and what could not be checked. Computed by the app, not by you.",
 			oneCase("The engine Case ID")},
+		{"verify_documents", "The latest visit's document checks, computed by the app: each document's requirement and " +
+			"status, the flagged checks that cite it with their clause and evidence, and every check's result (passed, " +
+			"flagged or not_checked). Read only, and logged on the Case timeline. Report the facts as given. Never say a " +
+			"document is authentic, genuine, fake, verified or eligible: the officer decides.",
+			oneCase("The engine Case ID")},
 		{"search_policy", "Search the lending manual and circulars. Give case_id while reviewing a Case so the search is " +
 			"logged on its timeline. Answers cite passage IDs.",
 			map[string]any{"type": "object", "additionalProperties": false, "required": []string{"q"},
@@ -149,7 +154,7 @@ func needCase(args map[string]any) (string, error) {
 func (s *Server) plan(tool string, args map[string]any) (*callPlan, map[string]any, error) {
 	logged := map[string]any{}
 	switch tool {
-	case "get_case", "check_completeness", "get_customer", "get_loan_history", "get_deposit_summary", "draft_loan_packet":
+	case "get_case", "check_completeness", "verify_documents", "get_customer", "get_loan_history", "get_deposit_summary", "draft_loan_packet":
 		for k := range args {
 			if k != "case_id" {
 				return nil, logged, badInput("unknown argument " + k)
@@ -166,6 +171,9 @@ func (s *Server) plan(tool string, args map[string]any) (*callPlan, map[string]a
 			p.shape = shapeCase
 		case "check_completeness":
 			p.shape = shapeCompleteness
+		case "verify_documents": // ADR 0009: facts from the app's checks; the app logs the read
+			p.path += "/verify-documents"
+			p.shape = shapeVerify
 		case "get_customer":
 			p.path += "/core/customer"
 		case "get_loan_history":
@@ -253,6 +261,12 @@ func shapeCompleteness(m map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+// shapeVerify keeps the app's document and check facts. It drops who asked and the loan file's
+// wording-heavy sections; nothing is added or re-worded here.
+func shapeVerify(m map[string]any) map[string]any {
+	return pick(m, "case_id", "visit", "status", "loan_file_sha256", "documents", "checks", "counts", "attribution")
 }
 
 func textResult(isErr bool, text string) ToolResult {
